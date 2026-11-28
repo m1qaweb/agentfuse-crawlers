@@ -1118,12 +1118,17 @@ def _staged_policy(monkeypatch):
     for i in range(2):
         group = ids[i * 2:i * 2 + 2]
         selected = select_sources("pricing", source_ids=group)
-        plans["synthetic_shard_" + str(i)] = {
+        plans["plans"]["synthetic_shard_" + str(i)] = {
             **base, "source_ids": group, "authorized_source_ids": group,
             "selection_ids_sha256": selection_ids_sha256(selected),
             "source_urls_sha256": policy._urls_digest(selected),
             "max_primary_requests": len(group),
         }
+    # Validate the actual production registry schema in the fixture before
+    # exercising the ledger; do not weaken the publisher gate for tests.
+    policy.validate_access_registry(access, now=NOW)
+    policy.validate_plan_registry(plans, now=NOW)
+    assert len(plans["plans"]) == 2
     monkeypatch.setattr(policy, "load_access_registry", lambda: access)
     monkeypatch.setattr(policy, "load_run_plan_registry", lambda: plans)
     return access, plans

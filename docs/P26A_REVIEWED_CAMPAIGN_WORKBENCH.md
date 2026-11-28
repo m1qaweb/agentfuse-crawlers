@@ -107,3 +107,38 @@ accuracy or readiness for AgentFuse advisor ingestion.
 No new spider, policy bypass, source changes, network call or automatic
 authorization. At initial empty registries, all 300 target reviews remain
 missing and no draft plans are produced.
+
+## Staged continuation drafts (Phase 6)
+
+For a reviewed **missing-source continuation**, prefer the existing
+`prepare_reviewed_continuation` workbench with an explicit shard size:
+
+    python -m scripts.prepare_reviewed_continuation \
+      --historical-inventory /secure/historical-campaign/inventory.json \
+      --scope /secure/exact-continuation-scope.json \
+      --shard-size 10 --out-dir /secure/continuation-shards-NEW
+
+The new option partitions only requested IDs, by category, in manifest
+order into 2–25-source exact P21B bulk scopes. Rebalance a one-ID tail
+without adding or repeating sources; a singleton that cannot form a
+bulk shard appears explicitly in `separate_single_validation_ids`.
+Its bulk decision is **not** evidence of single-validation permission.
+The report includes unrequested IDs so the complete 460-ID inventory
+is accounted for independently of shard drafts. Every proposed bulk ID
+must still pass the existing exact current review, URL and inherited
+hold checks; any bulk blocker or conflicting installed category plan
+withholds all bulk drafts. An unresolved singleton remains separate
+and held, not a condition that silently pads a bulk plan.
+
+This mode emits only unsigned, deliberately invalid plan drafts;
+no copyable launch arguments, job API calls, runtime policy changes,
+or automated dispatch. It excludes the 200 historical HTTP-200 IDs
+from this *continuation*; recaptures for live retests and a fresh staged
+campaign need separately reviewed scopes. The old no-option category
+draft mode remains for compatibility but is not the staged route.
+Actual named review, expiry (no later than relevant source reviews),
+installed package verification, P23C/D evidence, budget, exclusive
+operator attempt ledger and prior-shard reconciliation are still
+required before any launch. The new helper does not implement those
+cross-shard evidence or execution gates. Do not submit a draft to Zyte.
+
