@@ -294,7 +294,8 @@ def test_staged_draft_uses_actual_p21b_exact_id_gate(monkeypatch):
             'ownership_evidence_url': s['url'], 'publisher_access_policy_url': origin+'/terms',
             'robots_url': origin+'/robots.txt', 'publisher_terms_reviewed': True,
             'robots_reviewed': True, 'private_retention_reviewed': True,
-            'evidence_note': 'Synthetic fixture only; this is not a real publisher access decision.'}
+            'evidence_note': ('Synthetic test fixture for exact shard-plan validation only. '
+                              'This does not attest any real publisher access, retention or approval.')}
     plans = {'schema_version': policy.SCHEMA, 'kind': policy.PLAN_KIND,
              'default_policy': 'no_bulk_runs_authorized', 'plans': {}}
     monkeypatch.setattr(policy, 'load_access_registry', lambda: access)
