@@ -169,3 +169,153 @@ def test_unsigned_then_synthetic_signed_plan_matches_existing_policy(monkeypatch
         access_registry=access, run_plans=draft, now=clock)
     assert result['authorized_source_ids'] == frozenset({sid})
     assert result['max_primary_requests'] == 1 and result['max_redirects_per_source'] == 0
+
+def staged_fixture(monkeypatch):
+    args = fixture(monkeypatch)
+    # Deliberately reversed request order: selection and all digests must use
+    # the active manifest order, not caller order or a set's traversal order.
+    args[0]['targets'] = [
+        {'source_id': args[2][i]['id'], 'source_url': args[2][i]['url'],
+         'hold_resolution_note': ''}
+        for i in reversed([*range(300, 311), 400])
+    ]
+    return args
+
+
+def staged_build(args, size=5):
+    return m.build(*args, lambda s: (s['id'] in args[4]['reviews'], 'missing_review'),
+                   shard_size=size)
+
+
+def test_staged_unsigned_exact_subsets_never_pad_or_approve(monkeypatch):
+    args = staged_fixture(monkeypatch)
+    approve(args)
+    # A singleton is not authorized by bulk_validation (and must not prevent
+    # unrelated fully reviewed bulk targets from obtaining unsigned drafts).
+    args[4]['reviews'].pop('source_400')
+    report, draft = staged_build(args)
+    staged = report['staged_scope']
+    assert staged['separate_single_validation_ids'] == ['source_400']
+    assert staged['single_validation_access_not_evaluated'] is True
+    assert staged['bulk_requested_count'] == staged['bulk_review_ready_count'] == 11
+    assert report['unsigned_plan_count'] == 3
+    assert [len(p['source_ids']) for p in draft['plans'].values()] == [5, 4, 2]
+    assert [p['source_ids'] for p in staged['proposed_bulk_shards']] == [
+        p['source_ids'] for p in draft['plans'].values()]
+    exact = []
+    for p in draft['plans'].values():
+        ids = p['source_ids']
+        exact += ids
+        assert ids == p['authorized_source_ids']
+        assert p['category'] == 'documentation' and p['cohort'] == 'all'
+        assert p['selection_ids_sha256'] == m.digest(ids)
+        assert p['source_urls_sha256'] == m.digest([
+            {'source_id': s['id'], 'source_url': s['url'], 'category': s['category']}
+            for s in args[2] if s['id'] in ids])
+        assert p['max_primary_requests'] == len(ids) and p['max_redirects_per_source'] == 0
+        assert p['approved_by'] == p['reviewed_at_utc'] == p['expires_at_utc'] == ''
+        assert p['publisher_policy_review_attested'] is False
+    assert exact == [f'source_{i}' for i in range(300, 311)]
+    accounted = exact + staged['separate_single_validation_ids'] + staged['unrequested_source_ids']
+    assert len(accounted) == len(set(accounted)) == 460
+    assert set(accounted) == {s['id'] for s in args[2]}
+    assert staged['prior_shard_evidence_required_before_dispatch'] is True
+    assert staged['ready_to_dispatch'] is report['ready_to_dispatch'] is False
+    assert report['new_primary_requests_authorized_by_tool'] == 0
+
+
+@pytest.mark.parametrize('blocker', ['empty_access', 'missing_bulk_review', 'migration', 'existing_plan'])
+def test_any_bulk_blocker_withholds_all_staged_drafts(monkeypatch, blocker):
+    args = staged_fixture(monkeypatch)
+    if blocker != 'empty_access':
+        approve(args)
+    if blocker == 'missing_bulk_review':
+        args[4]['reviews'].pop('source_300')
+    elif blocker == 'migration':
+        next(t for t in args[0]['targets'] if t['source_id'] == 'source_300')['source_url'] += '/new'
+    elif blocker == 'existing_plan':
+        args[5]['plans']['existing_docs'] = {
+            'category': 'documentation', 'cohort': 'all', 'collection_mode': 'validation'}
+    report, draft = staged_build(args)
+    assert draft is None and report['unsigned_plan_count'] == 0
+    assert report['staged_scope']['unsigned_draft_plan_ids'] == []
+    assert report['ready_to_dispatch'] is False
+
+
+def test_staged_singleton_only_never_creates_bulk_plan(monkeypatch):
+    args = fixture(monkeypatch)
+    approve(args)
+    report, draft = staged_build(args)
+    assert draft is None and report['unsigned_plan_count'] == 0
+    assert report['staged_scope']['separate_single_validation_ids'] == ['source_300', 'source_400']
+    assert len(report['staged_scope']['unrequested_source_ids']) == 458
+    assert report['staged_scope']['proposed_bulk_shards'] == []
+
+
+@pytest.mark.parametrize('size', [1, 26, True, 5.0])
+def test_invalid_staged_size_fails_closed(monkeypatch, size):
+    args = staged_fixture(monkeypatch)
+    with pytest.raises(ValueError, match='shard size'):
+        staged_build(args, size)
+
+
+def test_staged_draft_uses_actual_p21b_exact_id_gate(monkeypatch):
+    policy = pytest.importorskip('agentfuse_crawlers.validation_access')
+    from datetime import datetime, timedelta, timezone
+    from urllib.parse import urlsplit
+    from agentfuse_crawlers.run_context import manifest_sha256
+    from agentfuse_crawlers.source_lifecycle import collection_decision
+    from agentfuse_crawlers.sources import load_sources, select_sources
+
+    sources = load_sources()
+    history = [dict(s, acquisition_state='http_200' if i < 200 else
+                    'redirect_deferred' if i < 251 else 'no_primary_response',
+                    hold_reasons=[], containment_group=s['id']) for i, s in enumerate(sources)]
+    monkeypatch.setattr(m, 'HISTORY_SHA', m.digest(history))
+    monkeypatch.setattr(m, 'HISTORICAL_MANIFEST_SHA', manifest_sha256(sources))
+    candidates = [s for s in sources[251:] if collection_decision(s, 'validation')[0]]
+    category = next(cat for cat in m.CATEGORIES
+                    if sum(s['category'] == cat for s in candidates) >= 2)
+    selected = [s for s in candidates if s['category'] == category][:2]
+    ids = [s['id'] for s in selected]
+    scope = {'kind': m.SCOPE_KIND, 'current_manifest_sha256': manifest_sha256(sources),
+             'targets': [{'source_id': s['id'], 'source_url': s['url'],
+                          'hold_resolution_note': ''} for s in selected]}
+    clock = datetime.now(timezone.utc)
+    stamp = lambda days: (clock + timedelta(days=days)).isoformat(timespec='seconds')
+    access = {'schema_version': policy.SCHEMA, 'kind': policy.ACCESS_KIND,
+              'default_decision': 'not_reviewed', 'reviews': {}}
+    for s in selected:
+        origin = 'https://' + urlsplit(s['url']).hostname
+        access['reviews'][s['id']] = {
+            'source_url': s['url'], 'category': category, 'decision': 'allowed_reviewed',
+            'scopes': ['bulk_validation'], 'reviewed_by': 'Synthetic Reviewer',
+            'reviewed_at_utc': stamp(-1), 'expires_at_utc': stamp(5),
+            'ownership_evidence_url': s['url'], 'publisher_access_policy_url': origin+'/terms',
+            'robots_url': origin+'/robots.txt', 'publisher_terms_reviewed': True,
+            'robots_reviewed': True, 'private_retention_reviewed': True,
+            'evidence_note': 'Synthetic fixture only; this is not a real publisher access decision.'}
+    plans = {'schema_version': policy.SCHEMA, 'kind': policy.PLAN_KIND,
+             'default_policy': 'no_bulk_runs_authorized', 'plans': {}}
+    monkeypatch.setattr(policy, 'load_access_registry', lambda: access)
+    monkeypatch.setattr(policy, 'load_run_plan_registry', lambda: plans)
+    report, draft = m.prepare(scope, history, now=clock, shard_size=5)
+    assert report['unsigned_plan_count'] == 1
+    with pytest.raises(ValueError):
+        policy.validate_plan_registry(draft, now=clock)
+    pid, plan = next(iter(draft['plans'].items()))
+    assert plan['source_ids'] == ids == plan['authorized_source_ids']
+    plan.update(approved_by='Synthetic Reviewer', reviewed_at_utc=stamp(-1),
+                expires_at_utc=stamp(1), publisher_policy_review_attested=True)
+    exact = select_sources(category, cohort='all', source_ids=','.join(ids))
+    result = policy.authorize_bulk_run(selected=exact, category=category, cohort='all',
+        collection_mode='validation', plan_id=pid, expected_plan_sha256=policy.digest(plan),
+        expected_package_sha256='f'*64, current_package_sha256='f'*64,
+        access_registry=access, run_plans=draft, now=clock)
+    assert result['authorized_source_ids'] == frozenset(ids)
+    assert result['max_primary_requests'] == 2 and result['max_redirects_per_source'] == 0
+    with pytest.raises(ValueError):
+        policy.authorize_bulk_run(selected=select_sources(category), category=category,
+            cohort='all', collection_mode='validation', plan_id=pid,
+            expected_plan_sha256=policy.digest(plan), expected_package_sha256='f'*64,
+            current_package_sha256='f'*64, access_registry=access, run_plans=draft, now=clock)

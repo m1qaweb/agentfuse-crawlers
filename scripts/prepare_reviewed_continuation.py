@@ -9,6 +9,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from scripts.continuation_shards import partition_ids
+
 HISTORY_SHA = 'b4f9310004b90f02c0c98bac1fd39227df11c3d6fd262abcc9d8ba2a8b7fe14b'
 HISTORICAL_MANIFEST_SHA = '231534c826b16ec19ca3358a1603cbfa8f7f478bd6f99717ad9784b167787933'
 SCOPE_KIND = 'exact_continuation_review_scope_NOT_AUTHORIZATION'
@@ -40,8 +42,10 @@ def read_json(path, limit):
     return json.loads(raw, object_pairs_hook=unique)
 
 
-def build(scope, history, sources, groups, access, plans, registry_sha, decision):
+def build(scope, history, sources, groups, access, plans, registry_sha, decision, *, shard_size=None):
     """Internal offline builder. CLI supplies validated installed policy inputs."""
+    if shard_size is not None and (type(shard_size) is not int or not 2 <= shard_size <= 25):
+        raise ValueError('Continuation shard size must be an integer from 2 through 25')
     if digest(history) != HISTORY_SHA:
         raise ValueError('Historical inventory fingerprint mismatch')
     old_manifest = [{k: row[k] for k in ('id', 'provider', 'category', 'url')} for row in history]
@@ -120,23 +124,40 @@ def build(scope, history, sources, groups, access, plans, registry_sha, decision
                      'historical_state': previous['acquisition_state'], 'inherited_holds': holds,
                      'blockers': blockers, 'current_review_ready_for_unsigned_draft': not blockers,
                      'approved_for_advisor': False})
+    # Preserve the legacy full-category draft path for existing callers.
+    # Explicit staged continuation never adds an unrequested ID to a shard.
+    plan_scopes, single_validation_ids = [], []
+    for category in CATEGORIES:
+        if category not in selected:
+            continue
+        if shard_size is None:
+            full = [s for s in sources if s['category'] == category]
+            plan_scopes.append((category, full, selected[category]))
+        else:
+            shards, singles = partition_ids(selected[category], shard_size)
+            for shard in shards:
+                plan_scopes.append((category, [known[sid] for sid in shard], list(shard)))
+            single_validation_ids.extend(singles)
+    bulk_ids = {sid for _, _, permitted in plan_scopes for sid in permitted}
+    bulk_categories = {category for category, _, _ in plan_scopes}
     conflicts = sorted(pid for pid, plan in plans['plans'].items()
-                       if plan['category'] in selected and plan['cohort'] == 'all'
+                       if plan['category'] in bulk_categories and plan['cohort'] == 'all'
                        and plan['collection_mode'] == 'validation')
-    complete = not conflicts and all(not r['blockers'] for r in rows)
+    # No partial bulk draft set when a requested bulk target has a blocker.
+    # An explicitly reported singleton is NOT a bulk target or a single-source
+    # approval; it requires separate exact single-validation review/handoff.
+    complete = bool(plan_scopes) and not conflicts and all(
+        not r['blockers'] for r in rows if r['source_id'] in bulk_ids
+    )
     draft = None
     if complete:
         draft = {'schema_version': '1.0',
                  'kind': 'git_reviewed_expiring_bulk_validation_run_plans_not_schedules',
                  'default_policy': 'no_bulk_runs_authorized', 'plans': {}}
-        for category in CATEGORIES:
-            if category not in selected:
-                continue
-            full = [s for s in sources if s['category'] == category]
+        for category, full, permitted in plan_scopes:
             ids = [s['id'] for s in full]
-            permitted = selected[category]
             if not 2 <= len(full) <= 200:
-                raise ValueError('Category exceeds existing P21B scope limits')
+                raise ValueError('Plan selection exceeds existing P21B scope limits')
             plan_id = 'continuation_' + category + '_' + digest({'targets': permitted, 'manifest': manifest_sha, 'access': access_sha})[:12]
             draft['plans'][plan_id] = {
                 'category': category, 'collection_mode': 'validation', 'cohort': 'all',
@@ -159,10 +180,29 @@ def build(scope, history, sources, groups, access, plans, registry_sha, decision
               'unsigned_plan_count': len(draft['plans']) if draft else 0, 'targets': rows,
               'ready_to_dispatch': False, 'new_primary_requests_authorized_by_tool': 0,
               'publisher_rights_independently_verified_by_tool': False, 'approved_for_advisor': False}
+    if shard_size is not None:
+        report['staged_scope'] = {
+            'kind': 'explicit_id_shard_drafts_NOT_AUTHORIZED',
+            'max_sources_per_shard': shard_size,
+            'bulk_requested_count': len(bulk_ids),
+            'bulk_review_ready_count': sum(
+                not r['blockers'] for r in rows if r['source_id'] in bulk_ids
+            ),
+            'proposed_bulk_shards': [
+                {'category': category, 'source_ids': [s['id'] for s in full]}
+                for category, full, _ in plan_scopes
+            ],
+            'separate_single_validation_ids': single_validation_ids,
+            'single_validation_access_not_evaluated': True,
+            'unrequested_source_ids': [s['id'] for s in sources if s['id'] not in requested],
+            'unsigned_draft_plan_ids': list(draft['plans']) if draft else [],
+            'prior_shard_evidence_required_before_dispatch': True,
+            'ready_to_dispatch': False,
+        }
     return report, draft
 
 
-def prepare(scope, history, *, now=None):
+def prepare(scope, history, *, now=None, shard_size=None):
     from agentfuse_crawlers import validation_access as policy
     from agentfuse_crawlers.source_lifecycle import registry_revision_sha256
     from agentfuse_crawlers.sources import load_sources
@@ -175,7 +215,8 @@ def prepare(scope, history, *, now=None):
     policy.validate_plan_registry(plans, now=clock)
     groups, _ = group_index(sources)
     return build(scope, history, sources, groups, access, plans, registry_revision_sha256(),
-                 lambda src: policy.validation_access_decision(src, scope='bulk_validation', registry=access, now=clock))
+                 lambda src: policy.validation_access_decision(src, scope='bulk_validation', registry=access, now=clock),
+                 shard_size=shard_size)
 
 
 def main():
@@ -183,16 +224,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--historical-inventory', type=Path, required=True)
     parser.add_argument('--scope', type=Path, required=True)
+    parser.add_argument('--shard-size', type=int, help='Explicit continuation IDs per bulk draft (2..25); no dispatch')
     parser.add_argument('--out-dir', type=Path, required=True)
     args = parser.parse_args()
     history = read_json(args.historical_inventory, 8_000_000)
     scope = read_json(args.scope, 1_000_000)
-    report, draft = prepare(scope, history)
+    report, draft = prepare(scope, history, shard_size=args.shard_size)
     out = _private_new_directory(args.out_dir)
     for filename, obj in [('continuation_report_NO_GO.json', report), ('bulk_run_authorizations_DRAFT_NOT_AUTHORIZED.json', draft)]:
         if obj is not None:
             _write_private(out / filename, (json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode())
-    print(json.dumps({k: v for k, v in report.items() if k != 'targets'}, sort_keys=True))
+    print(json.dumps({k: v for k, v in report.items() if k not in {'targets', 'staged_scope'}}, sort_keys=True))
 
 
 if __name__ == '__main__':
