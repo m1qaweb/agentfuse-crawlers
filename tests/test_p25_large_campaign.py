@@ -1103,3 +1103,159 @@ def test_r2_predecessor_replay_gate(tmp_path, monkeypatch, mutation):
         with pytest.raises(ValueError, match="predecessor access/coverage barrier"):
             launch.dispatch_one(**args, post=lambda *_: pytest.fail("unsafe POST"))
     assert checked == ["archive", "raw_replay"]
+
+
+# Phase 6B: exact-ID shard ledger, using only synthetic policy and storage.
+from scripts import staged_shard_ledger as staged
+from scripts.archive_jobs import archive_job
+
+
+def _staged_policy(monkeypatch):
+    access, old = _fake_policy(_g3_rows(), 200)
+    base = old["plans"]["synthetic_p25_pricing"]
+    ids = base["authorized_source_ids"][:4]
+    plans = {**old, "plans": {}}
+    for i in range(2):
+        group = ids[i * 2:i * 2 + 2]
+        selected = select_sources("pricing", source_ids=group)
+        plans["plans"]["synthetic_shard_" + str(i)] = {
+            **base, "source_ids": group, "authorized_source_ids": group,
+            "selection_ids_sha256": selection_ids_sha256(selected),
+            "source_urls_sha256": policy._urls_digest(selected),
+            "max_primary_requests": len(group),
+        }
+    # Validate the actual production registry schema in the fixture before
+    # exercising the ledger; do not weaken the publisher gate for tests.
+    policy.validate_access_registry(access, now=NOW)
+    policy.validate_plan_registry(plans, now=NOW)
+    assert len(plans["plans"]) == 2
+    monkeypatch.setattr(policy, "load_access_registry", lambda: access)
+    monkeypatch.setattr(policy, "load_run_plan_registry", lambda: plans)
+    return access, plans
+
+
+def _staged_archived_fixture(tmp_path, monkeypatch, *, malformed=None):
+    access, plans = _staged_policy(monkeypatch)
+    root, archives, exports = (tmp_path / name for name in ("ledger", "archives", "exports"))
+    scope = staged.initialize(root, list(plans["plans"]), PROJECT, now=NOW)
+    shard = scope["shards"][0]
+    pid = shard["plan_id"]
+    assert staged.reserve_next(root, archives, exports, pid, now=NOW)["ready_to_dispatch"] is False
+    job_id = PROJECT + "/3/101"
+    staged.record_job(root, pid, job_id)
+    start = int(NOW.timestamp() * 1000) + 1000
+    end = start + 3000
+    selected = select_sources("pricing", source_ids=shard["source_ids"])
+    rows = []
+    for i, source in enumerate(selected):
+        rows.append({
+            "_key": f"{job_id}/{i}", "source_id": source["id"], "provider": source["provider"],
+            "source_url": source["url"], "final_url": source["url"], "category": "pricing",
+            "zyte_job_id": job_id, "spider_name": shard["spider"], "status": "needs_review",
+            "http_status": 200, "requested_cohort": "all", "collection_mode": "validation",
+            "run_scope_explicit": True, "selection_source_count": len(selected),
+            "selection_ids_sha256": selection_ids_sha256(selected),
+            "manifest_sha256": scope["manifest_sha256"],
+            "source_registry_sha256": scope["source_registry_sha256"],
+            "run_started_at_utc": NOW.isoformat(), "deployment_revision": scope["package_sha256"],
+            "deployment_revision_kind": "package_py_json_sha256_v1",
+            "bulk_access_registry_sha256": scope["access_registry_sha256"],
+            "bulk_run_plan_registry_sha256": scope["plan_registry_sha256"],
+            "bulk_run_plan_id": pid, "bulk_run_plan_sha256": policy.digest(plans["plans"][pid]),
+            "bulk_gate_decision": "exact_git_reviewed_bounded_run_plan",
+            "validation_scope": "bulk_reviewed_plan_required",
+            "bulk_source_authorized_by_reviewed_plan": True,
+            "approved_for_advisor": False, "review_status": "unverified",
+        })
+    requests = [{"_key": f"{job_id}/{i}", "url": s["url"], "method": "GET",
+                 "time": start + 500, "status": 200, "duration": 20, "rs": 100}
+                for i, s in enumerate(selected)]
+    origin = "https://" + urlsplit(selected[0]["url"]).netloc + "/robots.txt"
+    requests.append({"_key": f"{job_id}/2", "url": origin, "method": "GET",
+                     "time": start + 100, "status": 200, "duration": 10, "rs": 100})
+    if malformed == "404":
+        requests[0]["status"] = rows[0]["http_status"] = 404
+    elif malformed == "null_http":
+        rows[0]["http_status"] = None
+    elif malformed == "unexpected":
+        requests[1]["url"] = "https://unreviewed.invalid/"
+    elif malformed == "wrong_final_url":
+        rows[0]["final_url"] += "/other"
+    stats = {"item_scraped_count": len(rows), "downloader/request_count": len(requests),
+             "downloader/response_count": len(requests), "robotstxt/request_count": 1,
+             "finish_reason": "finished", "agentfuse/run/zyte_job_id": job_id,
+             "agentfuse/run/deployment_revision": scope["package_sha256"]}
+    logs = [{"_key": job_id + "/0", "level": 20,
+             "message": "[scrapy.statscollectors] Dumping Scrapy stats:\n" + repr(stats), "time": end},
+            {"_key": job_id + "/1", "level": 20,
+             "message": "[scrapy.core.engine] Spider closed (finished)", "time": end}]
+    if malformed == "missing_final_log":
+        logs.pop()
+    remote = {"state": "finished", "spider": shard["spider"], "spider_args": shard["spider_args"],
+              "close_reason": "finished", "deploy_id": 7, "version": "synthetic",
+              "running_time": start, "finished_time": end, "scrapystats": stats}
+    archive_job(job_id, archives, api_key="SYNTHETIC_KEY_NO_HTTP",
+                fetch_metadata=lambda *_: remote, fetch_page=lambda _, __, off, n: rows[off:off+n])
+    ctx = staged.load_context(root, scope, shard, archives)
+    evidence.export_evidence(ctx, exports / pid, key="SYNTHETIC_KEY_NO_HTTP",
+                             fetch=_fake_evidence_fetch(remote, requests, logs))
+    return root, archives, exports, scope, job_id
+
+
+def test_staged_scope_rejects_full_categories_overlap_and_duplicate_plan_ids(monkeypatch):
+    _, plans = _staged_policy(monkeypatch)
+    ids = list(plans["plans"])
+    scope = staged.build_scope(ids, PROJECT, now=NOW)
+    assert len(scope["unselected_source_ids"]) == 456
+    assert scope["ready_to_dispatch"] is False
+    with pytest.raises(ValueError):
+        staged.build_scope(ids + ids[:1], PROJECT, now=NOW)
+    plans["plans"][ids[1]] = dict(plans["plans"][ids[0]])
+    with pytest.raises(ValueError, match="disjoint"):
+        staged.build_scope(ids, PROJECT, now=NOW)
+
+
+def test_staged_attempt_is_exclusive_and_unknown_attempt_blocks_later_shards(tmp_path, monkeypatch):
+    _, plans = _staged_policy(monkeypatch)
+    root, archives, exports = (tmp_path / name for name in ("ledger", "archives", "exports"))
+    ids = list(plans["plans"])
+    staged.initialize(root, ids, PROJECT, now=NOW)
+    with pytest.raises(ValueError):
+        staged.reserve_next(root, archives, exports, ids[1], now=NOW)
+    staged.reserve_next(root, archives, exports, ids[0], now=NOW)
+    report = staged.audit(root, archives, exports)
+    assert report["sequence_blocked"] and report["next_plan_id_FOR_REVIEW_ONLY"] is None
+    for pid in ids:
+        with pytest.raises(ValueError):
+            staged.reserve_next(root, archives, exports, pid, now=NOW)
+    assert staged.record_job(root, ids[0], PROJECT + "/3/101")["ready_to_dispatch"] is False
+    with pytest.raises((ValueError, FileExistsError)):
+        staged.record_job(root, ids[0], PROJECT + "/3/102")
+    assert staged.audit(root, archives, exports)["sequence_blocked"]
+
+
+def test_staged_replays_actual_archive_and_raw_export_before_next_reservation(tmp_path, monkeypatch):
+    root, archives, exports, scope, job_id = _staged_archived_fixture(tmp_path, monkeypatch)
+    first, second = [s["plan_id"] for s in scope["shards"]]
+    report = staged.audit(root, archives, exports)
+    assert report["rows"][0]["state"] == "operational_evidence_reconciled_NOT_ACCURACY"
+    assert report["next_plan_id_FOR_REVIEW_ONLY"] == second
+    assert report["ready_to_dispatch"] is False
+    staged.reserve_next(root, archives, exports, second, now=NOW + timedelta(seconds=5))
+    with pytest.raises(ValueError, match="already recorded"):
+        staged.record_job(root, second, job_id)
+    # A later reservation is not allowed to clear a predecessor integrity loss.
+    (exports / first / "requests.jl").write_bytes(b"")
+    report = staged.audit(root, archives, exports)
+    assert report["sequence_blocked"] and report["rows"][1]["state"] == "out_of_sequence_attempt"
+
+
+@pytest.mark.parametrize("malformed", ["404", "null_http", "unexpected", "wrong_final_url", "missing_final_log"])
+def test_staged_prior_operational_barriers_prevent_next_marker(tmp_path, monkeypatch, malformed):
+    root, archives, exports, scope, _ = _staged_archived_fixture(tmp_path, monkeypatch, malformed=malformed)
+    report = staged.audit(root, archives, exports)
+    assert report["rows"][0]["state"] == "operational_evidence_hold"
+    assert report["sequence_blocked"] and report["next_plan_id_FOR_REVIEW_ONLY"] is None
+    with pytest.raises(ValueError):
+        staged.reserve_next(root, archives, exports, scope["shards"][1]["plan_id"],
+                            now=NOW + timedelta(seconds=5))

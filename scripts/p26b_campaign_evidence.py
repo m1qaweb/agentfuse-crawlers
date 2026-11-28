@@ -28,7 +28,8 @@ from scripts.p23c3a_download_completed_zyte_evidence import (
     HOST, META_BYTES, PAGE_BYTES, PAGE_SIZE, STATS_BYTES, _parse_page,
     _serialise, _url,
 )
-from scripts.p25_audit_campaign_items import EXPECTED_ARGS, HELD_STATUSES
+from scripts.p25_audit_campaign_items import EXPECTED_ARGS, FETCHED_REVIEW, HELD_STATUSES
+from scripts.consolidate_diagnostic_campaign import log_stats
 from scripts.p25_large_campaign import ORDER, build_campaign, read_g3_review_csv
 from scripts.plan_documentation_children import _private_new_directory, _write_private
 
@@ -341,8 +342,33 @@ def diagnose(context, metadata, requests, logs):
         issues["blocked_publisher_groups"] = len(blocked_groups)
     if context["job"].get("close_reason") != "finished":
         issues["job_not_normally_closed"] += 1
+    # Exact-ID shards need a stronger operational completion check than a
+    # historical category diagnostic. Do not interpret a 200 response or a
+    # clean audit as factual accuracy or permission to launch another job.
+    if context.get("strict_shard") is True:
+        for row in context["items"]:
+            sid = row["source_id"]
+            if (sid in allowed and (requests_by_source[sid] != 1
+                    or statuses.get(sid) != 200 or row.get("http_status") != 200
+                    or row.get("final_url") != sources[sid]["url"]
+                    or row.get("status") not in FETCHED_REVIEW)):
+                issues["shard_source_not_reconciled_http_200"] += 1
+        stats = context["job"].get("stats", {})
+        if (stats.get("downloader/request_count") != len(requests)
+                or stats.get("downloader/response_count") != len(requests)
+                or stats.get("item_scraped_count") != len(seen)
+                or stats.get("finish_reason") != context["job"].get("close_reason")):
+            issues["archive_stats_not_reconciled"] += 1
+        try:
+            reason = log_stats(logs, context["job"]["job_id"],
+                               context["package_sha256"], len(seen),
+                               len(requests), robots_count)
+            if reason != context["job"].get("close_reason"):
+                issues["final_log_close_not_reconciled"] += 1
+        except (KeyError, TypeError, ValueError):
+            issues["final_log_stats_not_reconciled"] += 1
     return {
-        "kind": KIND, "status": "NO_GO_DIAGNOSTIC_ONLY",
+        "kind": context.get("evidence_kind", KIND), "status": "NO_GO_DIAGNOSTIC_ONLY",
         **context["bindings"], "target_primary_urls": len(allowed),
         "manifest_slots": len(sources), "items_observed": len(seen),
         "missing_manifest_ids": missing, "target_without_primary_get_ids": unattempted,
@@ -381,7 +407,7 @@ def export_evidence(context, out_dir, *, key=None, fetch=_request):
             raise ValueError("Paginated Requests count differs from official storage stats")
         log_raw, logs = _download(job_id, "logs", key, fetch)
         receipt = {
-            "kind": KIND, **context["bindings"], "metadata": metadata,
+            "kind": context.get("evidence_kind", KIND), **context["bindings"], "metadata": metadata,
             "requests_stats_response_sha256": sha(stats_raw),
             "requests": {"sha256": sha(request_raw), "count": len(requests)},
             "logs": {"sha256": sha(log_raw), "count": len(logs)},
@@ -404,7 +430,8 @@ def replay_evidence(context, export_dir):
     """Offline replay uses exact as-run receipts; never checks today's expiry."""
     root = Path(export_dir)
     receipt = _object(_read_file(root / "receipt.json", JSON_LIMIT))
-    if (receipt.get("kind") != KIND or receipt.get("approved_for_advisor") is not False
+    if (receipt.get("kind") != context.get("evidence_kind", KIND)
+            or receipt.get("approved_for_advisor") is not False
             or receipt.get("terminal_empty_page_observed_for_both") is not True
             or any(receipt.get(k) != v for k, v in context["bindings"].items())
             or receipt.get("receipt_sha256") != policy.digest({
