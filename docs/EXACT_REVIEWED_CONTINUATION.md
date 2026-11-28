@@ -112,3 +112,40 @@ new fact verified, paid request made, or hold released.
 Next: complete actual human source review and permitted migrations; use
 the exact continuation planner only after installing the corresponding
 reviews. Additional coding alone cannot satisfy those review dependencies.
+
+## Fresh staged scope, distinct from missing-source continuation
+
+The merged exact-ID shard workbench also needs to support a fresh reviewed
+campaign or an explicitly requested recapture of historically successful
+sources, without inflating cumulative coverage. Use the same private scope
+shape, but set its kind to `exact_fresh_campaign_review_scope_NOT_AUTHORIZATION`
+and supply an explicit `--shard-size` from 2 through 25. The scope may contain
+1–300 explicitly selected current-manifest IDs; this is a planning ceiling,
+not a request to collect that many. Do not pad a selection to reach a quota.
+The old continuation kind still rejects historical HTTP-200 IDs and retains
+its 260 missing-source ceiling. Fresh scopes cannot invoke the legacy
+full-category draft path.
+
+The same frozen historical inventory, exact URL, installed access, lifecycle,
+inherited group-hold dispositions and conflicting-plan checks apply to every
+target, including recaptures. Explicitly document why each prior capture needs
+recapture (freshness, live parser retest or independently reviewed pilot).
+The new report kind and separate historical-success recapture / historically
+missing requested counts prevent a recapture from being counted as a newly
+covered source. The conditional cumulative ceiling is 200 plus only the
+historically missing requested IDs; it is neither observed coverage nor
+a forecast. Unrequested IDs and singleton targets remain separately accounted.
+
+Example shape only: a genuinely reviewed 250-ID selection of 100 pricing,
+100 documentation and 50 changelog IDs can be partitioned into 25 ten-ID
+drafts. Actual selected IDs, category counts and ceiling depend on the explicit
+scope; none is chosen or approved automatically. Every bulk blocker withholds
+all bulk drafts. As before, approval fields are blank, attestation false,
+redirect cap zero, and the output is rejected by runtime validation until
+separately reviewed and installed. Existing P26A ranking/worksheet can inform
+selection but does not establish access or replace current hold dispositions.
+
+Use the existing exact shard ledger and evidence gates after all applicable
+independent approvals and P23C/D/E/F requirements. No job-dispatch mechanism
+or runtime policy change is introduced. No source access decision is made by
+this mode. Original HTML and live retests remain separate evidence.

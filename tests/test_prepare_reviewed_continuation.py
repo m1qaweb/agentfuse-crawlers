@@ -259,7 +259,8 @@ def test_invalid_staged_size_fails_closed(monkeypatch, size):
         staged_build(args, size)
 
 
-def test_staged_draft_uses_actual_p21b_exact_id_gate(monkeypatch):
+@pytest.mark.parametrize('fresh', [False, True])
+def test_staged_draft_uses_actual_p21b_exact_id_gate(monkeypatch, fresh):
     policy = pytest.importorskip('agentfuse_crawlers.validation_access')
     from datetime import datetime, timedelta, timezone
     from urllib.parse import urlsplit
@@ -273,12 +274,14 @@ def test_staged_draft_uses_actual_p21b_exact_id_gate(monkeypatch):
                     hold_reasons=[], containment_group=s['id']) for i, s in enumerate(sources)]
     monkeypatch.setattr(m, 'HISTORY_SHA', m.digest(history))
     monkeypatch.setattr(m, 'HISTORICAL_MANIFEST_SHA', manifest_sha256(sources))
-    candidates = [s for s in sources[251:] if collection_decision(s, 'validation')[0]]
+    candidates = [s for s in (sources[:200] if fresh else sources[251:])
+                  if collection_decision(s, 'validation')[0]]
     category = next(cat for cat in m.CATEGORIES
                     if sum(s['category'] == cat for s in candidates) >= 2)
     selected = [s for s in candidates if s['category'] == category][:2]
     ids = [s['id'] for s in selected]
-    scope = {'kind': m.SCOPE_KIND, 'current_manifest_sha256': manifest_sha256(sources),
+    scope = {'kind': m.FRESH_SCOPE_KIND if fresh else m.SCOPE_KIND,
+             'current_manifest_sha256': manifest_sha256(sources),
              'targets': [{'source_id': s['id'], 'source_url': s['url'],
                           'hold_resolution_note': ''} for s in selected]}
     clock = datetime.now(timezone.utc)
