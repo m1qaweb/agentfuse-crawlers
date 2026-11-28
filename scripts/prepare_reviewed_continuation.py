@@ -1,4 +1,4 @@
-"""Build unsigned exact continuation plans using the installed P21B reviews.
+"""Build unsigned exact continuation/fresh shard plans using installed P21B reviews.
 
 Offline planning only. No manifest edits, access grants, deployment or dispatch.
 """
@@ -14,6 +14,7 @@ from scripts.continuation_shards import partition_ids
 HISTORY_SHA = 'b4f9310004b90f02c0c98bac1fd39227df11c3d6fd262abcc9d8ba2a8b7fe14b'
 HISTORICAL_MANIFEST_SHA = '231534c826b16ec19ca3358a1603cbfa8f7f478bd6f99717ad9784b167787933'
 SCOPE_KIND = 'exact_continuation_review_scope_NOT_AUTHORIZATION'
+FRESH_SCOPE_KIND = 'exact_fresh_campaign_review_scope_NOT_AUTHORIZATION'
 CATEGORIES = ('pricing', 'documentation', 'changelog')
 
 
@@ -62,9 +63,15 @@ def build(scope, history, sources, groups, access, plans, registry_sha, decision
             or len({s['url'] for s in sources}) != len(known)):
         raise ValueError('Malformed current manifest or containment index')
     if (not isinstance(scope, dict) or set(scope) != {'kind', 'current_manifest_sha256', 'targets'}
-            or scope['kind'] != SCOPE_KIND or scope['current_manifest_sha256'] != manifest_sha
-            or not isinstance(scope['targets'], list) or not 1 <= len(scope['targets']) <= 260):
-        raise ValueError('Explicit continuation scope must pin the current manifest')
+            or scope['kind'] not in (SCOPE_KIND, FRESH_SCOPE_KIND)
+            or scope['current_manifest_sha256'] != manifest_sha
+            or not isinstance(scope['targets'], list)):
+        raise ValueError('Explicit continuation/fresh scope must pin the current manifest')
+    fresh = scope['kind'] == FRESH_SCOPE_KIND
+    if not 1 <= len(scope['targets']) <= (300 if fresh else 260):
+        raise ValueError('Explicit scope exceeds its source count bound')
+    if fresh and shard_size is None:
+        raise ValueError('Fresh campaign requires an explicit bounded shard size')
     # A URL migration may change containment components. A historically held
     # source may never escape review by moving hosts; inherited held neighbors
     # in the current component also need explicit disposition.
@@ -79,7 +86,7 @@ def build(scope, history, sources, groups, access, plans, registry_sha, decision
             raise ValueError('Malformed explicit target')
         sid, url, note = target['source_id'], target['source_url'], target['hold_resolution_note']
         if (not isinstance(sid, str) or sid not in known or sid in requested
-                or old[sid]['acquisition_state'] == 'http_200'):
+                or (not fresh and old[sid]['acquisition_state'] == 'http_200')):
             raise ValueError('Unknown, duplicate or previously acquired source')
         if (not isinstance(url, str) or not 1 <= len(url) <= 2048
                 or any(c.isspace() or ord(c) < 32 for c in url)
@@ -158,7 +165,8 @@ def build(scope, history, sources, groups, access, plans, registry_sha, decision
             ids = [s['id'] for s in full]
             if not 2 <= len(full) <= 200:
                 raise ValueError('Plan selection exceeds existing P21B scope limits')
-            plan_id = 'continuation_' + category + '_' + digest({'targets': permitted, 'manifest': manifest_sha, 'access': access_sha})[:12]
+            prefix = 'fresh_campaign_' if fresh else 'continuation_'
+            plan_id = prefix + category + '_' + digest({'targets': permitted, 'manifest': manifest_sha, 'access': access_sha})[:12]
             draft['plans'][plan_id] = {
                 'category': category, 'collection_mode': 'validation', 'cohort': 'all',
                 'source_ids': ids, 'authorized_source_ids': permitted,
@@ -169,17 +177,24 @@ def build(scope, history, sources, groups, access, plans, registry_sha, decision
                 'max_primary_requests': len(permitted), 'max_redirects_per_source': 0,
                 'purpose': 'bounded_human_supervised_diagnostic', 'publisher_policy_review_attested': False,
             }
-    report = {'kind': 'reviewed_continuation_preparation_NOT_AUTHORIZATION',
+    recapture_count = sum(r['historical_state'] == 'http_200' for r in rows)
+    missing_count = len(rows) - recapture_count
+    report = {'kind': ('reviewed_fresh_campaign_preparation_NOT_AUTHORIZATION' if fresh
+                       else 'reviewed_continuation_preparation_NOT_AUTHORIZATION'),
               'current_manifest_sha256': manifest_sha, 'historical_inventory_sha256': HISTORY_SHA,
               'access_registry_sha256': access_sha, 'scope_sha256': digest(scope),
               'requested_count': len(rows), 'requested_by_category': {c: len(v) for c, v in selected.items()},
-              'historical_http_200': 200, 'conditional_cumulative_http_200_ceiling': 200 + len(rows),
+              'historical_http_200': 200, 'conditional_cumulative_http_200_ceiling': 200 + missing_count,
               'current_review_ready_count': sum(not r['blockers'] for r in rows),
               'blocker_counts': dict(Counter(b for r in rows for b in r['blockers'])),
               'existing_full_category_plan_conflicts': conflicts,
               'unsigned_plan_count': len(draft['plans']) if draft else 0, 'targets': rows,
               'ready_to_dispatch': False, 'new_primary_requests_authorized_by_tool': 0,
               'publisher_rights_independently_verified_by_tool': False, 'approved_for_advisor': False}
+    if fresh:
+        report.update(historical_http_200_recapture_requested_count=recapture_count,
+                      historically_missing_requested_count=missing_count,
+                      fresh_scope_is_explicit_not_auto_selected=True)
     if shard_size is not None:
         report['staged_scope'] = {
             'kind': 'explicit_id_shard_drafts_NOT_AUTHORIZED',
@@ -224,7 +239,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--historical-inventory', type=Path, required=True)
     parser.add_argument('--scope', type=Path, required=True)
-    parser.add_argument('--shard-size', type=int, help='Explicit continuation IDs per bulk draft (2..25); no dispatch')
+    parser.add_argument('--shard-size', type=int, help='Explicit IDs per bulk draft (2..25); required for fresh scope; no dispatch')
     parser.add_argument('--out-dir', type=Path, required=True)
     args = parser.parse_args()
     history = read_json(args.historical_inventory, 8_000_000)
