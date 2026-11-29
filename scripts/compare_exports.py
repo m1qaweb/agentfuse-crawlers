@@ -200,7 +200,6 @@ def _compatible_source(row, old):
         return False
     identity = (
         "source_id", "provider", "category", "source_url",
-        "manifest_sha256", "source_registry_sha256",
         "schema_version", "release_events_schema",
         "release_identity_revision",
         "pricing_evidence_schema", "pricing_parser_revision",
