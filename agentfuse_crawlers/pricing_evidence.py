@@ -12,7 +12,9 @@ import re
 from agentfuse_crawlers.rate_units import (
     PRICE_MARKER, analyze_cell, clean,
 )
-from agentfuse_crawlers.pricing_scope import table_declarations, scoped_text
+from agentfuse_crawlers.pricing_scope import (
+    scope_conflicts, scoped_text, table_declarations,
+)
 from agentfuse_crawlers.pricing_transposed import deepseek_rate_contexts
 from agentfuse_crawlers.pricing_perplexity import (
     PERPLEXITY_SCOPE, non_tariff_reason, pricing_parser_revision,
@@ -484,6 +486,18 @@ def extract_pricing_evidence(main, source_url, source_id, *,
                         candidate["normalization_blockers"] = list(dict.fromkeys([
                             *candidate["normalization_blockers"],
                             "model_row_price_scope_qualifier_unresolved",
+                        ]))
+                    for dimension in scope_conflicts(table_scope.get(id(table), ())):
+                        applicability = ("region_applicability" if dimension == "region"
+                                         else "tier_applicability")
+                        candidate[applicability] = "conflicting"
+                        candidate["normalized_amount_decimal"] = None
+                        candidate["review_quote_amount_decimal"] = None
+                        candidate["review_quote_candidate"] = False
+                        candidate["comparable_candidate"] = False
+                        candidate["normalization_blockers"] = list(dict.fromkeys([
+                            *candidate["normalization_blockers"],
+                            "conflicting_" + dimension,
                         ]))
                     if candidate["price_state"] == "unparsed":
                         ambiguous_table_cells += 1

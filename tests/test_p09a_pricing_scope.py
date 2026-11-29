@@ -41,8 +41,7 @@ def test_openai_like_unit_preamble_is_attached_without_fabricated_usd_region_or_
     assert obs["tier_or_plan"] is None
     assert obs["normalized_amount_decimal"] is None
     assert obs["comparable_candidate"] is False
-    assert "missing_explicit_currency" in obs["normalization_blockers"]
-    assert "missing_explicit_region" in obs["normalization_blockers"]
+    assert obs["normalization_blockers"] == ["missing_explicit_currency"]
     assert obs["scope_declarations"] == [{
         "dimension": "billing_unit", "value": "per_1m_tokens",
         "scope": "adjacent_preceding_text",
@@ -64,7 +63,10 @@ def test_anthropic_like_global_currency_and_cell_mtok_are_preserved():
     assert obs["billing_unit"] == "per_1m_tokens"
     assert obs["region"] is None
     assert obs["tier_or_plan"] is None
-    assert obs["comparable_candidate"] is False
+    assert obs["region_applicability"] == "assumed_global"
+    assert obs["tier_applicability"] == "assumed_standard"
+    assert obs["comparable_candidate"] is True
+    assert obs["normalized_amount_decimal"] == "12.50"
     assert obs["scope_declarations"][0]["scope"] == "page_all_prices"
     assert obs["scope_declarations"][0]["evidence_text"] == "All prices are in USD."
     assert obs["approved_for_advisor"] is False

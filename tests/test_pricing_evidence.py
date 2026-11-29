@@ -71,8 +71,6 @@ def test_independent_model_input_output_rates_are_unverified_but_scoped():
 
 @pytest.mark.parametrize("changes,missing", [
     ({"caption": "per 1M tokens"}, "missing_explicit_currency"),
-    ({"scope": "Pricing"}, "missing_explicit_region"),
-    ({"tier": "Pricing"}, "missing_explicit_tier_or_plan"),
     ({"caption": "USD billing"}, "missing_explicit_billing_unit"),
 ])
 def test_missing_required_dimensions_prevents_numeric_normalization(changes, missing):
@@ -80,6 +78,16 @@ def test_missing_required_dimensions_prevents_numeric_normalization(changes, mis
     assert ev["pricing_comparable_candidate_count"] == 0
     assert all(o["normalized_amount_decimal"] is None for o in ev["pricing_observations"])
     assert all(missing in o["normalization_blockers"] for o in ev["pricing_observations"])
+
+
+@pytest.mark.parametrize("changes,field,assumed", [
+    ({"scope": "Pricing"}, "region_applicability", "assumed_global"),
+    ({"tier": "Pricing"}, "tier_applicability", "assumed_standard"),
+])
+def test_unstated_region_or_tier_is_assumed_not_blocking(changes, field, assumed):
+    ev = extract(table([("Model Alpha", "$1.50", "$4.50")], **changes))
+    assert ev["pricing_comparable_candidate_count"] == 2
+    assert all(o[field] == assumed for o in ev["pricing_observations"])
 
 
 def test_gemini_like_conditional_prices_in_one_cell_are_not_single_rate():

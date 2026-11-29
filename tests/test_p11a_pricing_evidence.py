@@ -27,21 +27,20 @@ def table(amount="USD 12.50 / MTok", caption=""):
             f"<th>Model A</th><td>{amount}</td></tr></tbody></table>")
 
 
-def test_anthropic_like_explicit_usd_retains_review_quote_not_comparable_rate():
+def test_unstated_region_and_tier_default_to_global_standard_rate():
     page = ev("<p>All prices are in USD.</p>" + table("$12.50 / MTok"))
     x = page["pricing_observations"][0]
     assert x["currency"] == "USD" and x["billing_unit"] == "per_1m_tokens"
     assert x["price_dimension"] == "input" and x["model_or_service"] == "Model A"
     assert x["observed_single_amount_decimal"] == "12.50"
     assert x["review_quote_amount_decimal"] == "12.50"
-    assert x["review_quote_candidate"] is True
-    assert x["region_applicability"] == "unspecified"
-    assert x["tier_applicability"] == "unspecified"
-    assert x["normalized_amount_decimal"] is None
-    assert x["comparable_candidate"] is False
-    assert page["pricing_review_quote_candidate_count"] == 1
-    assert page["pricing_unscoped_review_quote_count"] == 1
-    assert page["pricing_parser_revision"] == "evidence_quote_v7_deepseek_transposed_context"
+    assert x["region"] is None and x["tier_or_plan"] is None
+    assert x["region_applicability"] == "assumed_global"
+    assert x["tier_applicability"] == "assumed_standard"
+    assert x["normalized_amount_decimal"] == "12.50"
+    assert x["comparable_candidate"] is True
+    assert page["pricing_comparable_candidate_count"] == 1
+    assert page["pricing_parser_revision"] == "evidence_quote_v9_assumed_global_standard"
     assert page["approved_for_advisor"] is False
 
 
@@ -187,7 +186,7 @@ def test_anonymous_marketing_page_not_rate_card():
     assert page["pricing_comparable_candidate_count"] == 0
 
 
-def test_review_quote_not_usable_by_typed_price_delta_without_full_context():
+def test_assumed_scope_rate_is_keyed_as_global_standard_for_deltas():
     from scripts.evaluate_run import _priced_map, _pricing_delta
     page = ev("<p>All prices are in USD.</p>" + table("$12.50 / MTok"))
     item = {
@@ -197,5 +196,13 @@ def test_review_quote_not_usable_by_typed_price_delta_without_full_context():
         "pricing_inventory_complete": True,
         "pricing_observations": page["pricing_observations"],
     }
-    assert _priced_map(item) == {}
+    (key,) = _priced_map(item)
+    assert key[:3] == ("Model A", "global", "standard")
     assert _pricing_delta(item, item) == []
+
+
+def test_unparseable_amount_stays_out_of_deltas():
+    from scripts.evaluate_run import _priced_map
+    page = ev("<p>Prices per 1M tokens.</p>" + table("$2.00"))
+    item = {"pricing_observations": page["pricing_observations"]}
+    assert _priced_map(item) == {}

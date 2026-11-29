@@ -166,6 +166,11 @@ def detect_currency(raw_cell, *scopes):
 
 
 def _extract_one(pattern, scopes):
+    values = _scope_values(pattern, scopes)
+    return values[0] if len({x.lower() for x in values}) == 1 else None
+
+
+def _scope_values(pattern, scopes):
     values = []
     for scope in scopes:
         for x in pattern.finditer(clean(scope, 350)):
@@ -178,8 +183,7 @@ def _extract_one(pattern, scopes):
                 elif candidate.lower() in {"all plans", "all tiers"}:
                     candidate = "All Plans"
                 values.append(candidate)
-    # Values are case-insensitive; inconsistent region/tier means "unknown".
-    return values[0] if values and len({x.lower() for x in values}) == 1 else None
+    return values
 
 
 def detect_region(*scopes):
@@ -188,6 +192,15 @@ def detect_region(*scopes):
 
 def detect_tier(*scopes):
     return _extract_one(TIER_RE, scopes)
+
+
+def effective_scope(obs):
+    """Region and tier with the global/standard default for unstated scope."""
+    region = obs.get("region") or (
+        "global" if obs.get("region_applicability") == "assumed_global" else None)
+    tier = obs.get("tier_or_plan") or (
+        "standard" if obs.get("tier_applicability") == "assumed_standard" else None)
+    return region, tier
 
 
 def analyze_cell(raw_cell, *, model_label, column_header, row_header,
@@ -202,8 +215,11 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
     # This is a stated billing denominator, never inferred from a dollar sign.
     unit = detect_unit(raw, heading, row_name, table_caption, context)
     dimension = detect_dimension(heading, row_name)
-    region = detect_region(heading, row_name, table_caption, context)
-    tier = detect_tier(heading, row_name, table_caption, context)
+    scopes = (heading, row_name, table_caption, context)
+    region = detect_region(*scopes)
+    tier = detect_tier(*scopes)
+    region_conflict = region is None and bool(_scope_values(REGION_RE, scopes))
+    tier_conflict = tier is None and bool(_scope_values(TIER_RE, scopes))
     model = clean(model_label, 180) or None
     reasons = []
     state = "not_displayed"
@@ -242,10 +258,10 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
             reasons.append("missing_explicit_billing_unit")
         if not dimension:
             reasons.append("missing_price_dimension")
-        if not region:
-            reasons.append("missing_explicit_region")
-        if not tier:
-            reasons.append("missing_explicit_tier_or_plan")
+        if region_conflict:
+            reasons.append("conflicting_region")
+        if tier_conflict:
+            reasons.append("conflicting_tier_or_plan")
         if not model:
             reasons.append("missing_model_or_service")
         contextual = " ".join((raw, heading, row_name, table_caption, context))
@@ -255,14 +271,8 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
             reasons.append("conditional_or_tiered_price")
         if FOOTNOTE_MARK.search(raw) or footnotes:
             reasons.append("unresolved_footnote")
-        # A quote candidate requires a stated currency, denominator, rate
-        # dimension and model. Unknown region/tier remain explicit blockers;
-        # a quote candidate is NEVER a comparable/approved rate.
-        quote_blockers = {"missing_explicit_region", "missing_explicit_tier_or_plan"}
-        if (observed_single_amount_decimal is not None
-                and set(reasons) <= quote_blockers):
+        if observed_single_amount_decimal is not None and not reasons:
             review_quote_amount_decimal = observed_single_amount_decimal
-        if not reasons:
             normalized = observed_single_amount_decimal
     elif state == "not_displayed" and len(amounts) > 1:
         state = "multiple_or_time_dependent"
@@ -283,8 +293,11 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
         "observed_single_amount_decimal": observed_single_amount_decimal,
         "review_quote_amount_decimal": review_quote_amount_decimal,
         "review_quote_candidate": review_quote_amount_decimal is not None,
-        "region_applicability": "explicit_scope" if region else "unspecified",
-        "tier_applicability": "explicit_scope" if tier else "unspecified",
+        # A page that prints no region or plan lists its global standard rate.
+        "region_applicability": ("explicit_scope" if region else
+                                 "conflicting" if region_conflict else "assumed_global"),
+        "tier_applicability": ("explicit_scope" if tier else
+                               "conflicting" if tier_conflict else "assumed_standard"),
         "currency_attribution": (
             "explicit_currency_code" if currency else
             "unqualified_symbol" if "$" in raw else "unresolved"

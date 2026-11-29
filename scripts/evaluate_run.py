@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from agentfuse_crawlers.rate_units import effective_scope
 from scripts.archive_jobs import load_archive
 from scripts.compare_exports import _healthy
 
@@ -224,6 +225,8 @@ def _priced_map(row):
     for obs in row.get("pricing_observations", []):
         if not isinstance(obs, dict) or not obs.get("comparable_candidate"):
             continue
+        region, tier = effective_scope(obs)
+        obs = dict(obs, region=region, tier_or_plan=tier)
         if any(not obs.get(field) for field in (
             "model_or_service", "region", "tier_or_plan",
             "price_dimension", "billing_unit", "currency",

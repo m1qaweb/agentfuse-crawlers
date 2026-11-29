@@ -3,7 +3,9 @@
 Some publishers (e.g. Google AI Studio) render docs client-side but serve the
 same page as Markdown at an explicit ``.md`` URL intended for automated clients.
 Markdoc extensions are reduced to plain Markdown: ``{% table %}`` blocks become
-HTML tables and every other ``{% ... %}`` tag is dropped.
+HTML tables, each ``{% tab %}`` becomes a sub-heading naming the parent heading
+and tab (so Standard/Batch/... rate tables keep distinct identities), and every
+other ``{% ... %}`` tag is dropped.
 """
 import html
 import re
@@ -17,6 +19,8 @@ TABLE_ROW_RULE = re.compile(r"^\s*---\s*$", re.M)
 TEMPLATE_TAG = re.compile(r"\{%.*?%\}", re.S)
 FENCE = re.compile(r"^\s*(```|~~~)")
 FIRST_H1 = re.compile(r"^#\s+(.+?)\s*$", re.M)
+HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+TAB_OPEN = re.compile(r"^\s*\{%\s*tab\s+title=\"([^\"]+)\"[^%]*%\}\s*$")
 
 
 def is_markdown_url(url):
@@ -67,8 +71,25 @@ def _dedent_outside_fences(text):
     return "\n".join(out)
 
 
+def _tabs_as_headings(text):
+    out, parent, fenced = [], None, False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+        heading = None if fenced else HEADING.match(line)
+        tab = None if fenced else TAB_OPEN.match(line)
+        if heading:
+            parent = (len(heading.group(1)), TEMPLATE_TAG.sub("", heading.group(2)).strip())
+        if tab and parent:
+            level, name = parent
+            out.append(f"\n{'#' * min(level + 1, 6)} {name} ({tab.group(1)})\n")
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def markdown_to_html(text):
-    cleaned = MARKDOC_TABLE.sub(_markdoc_table, text)
+    cleaned = MARKDOC_TABLE.sub(_markdoc_table, _tabs_as_headings(text))
     cleaned = _dedent_outside_fences(TEMPLATE_TAG.sub("", cleaned))
     match = FIRST_H1.search(cleaned)
     title = html.escape(match.group(1).strip()) if match else ""

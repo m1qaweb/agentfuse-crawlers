@@ -121,10 +121,10 @@ def test_hidden_global_currency_never_normalizes_a_visible_dollar_price(hidden):
 
 
 @pytest.mark.parametrize("hidden", [
-    "<div hidden><p>Region: Global</p><p>Tier: Standard</p></div>",
+    "<div hidden><p>Region: EU</p><p>Tier: Enterprise</p></div>",
     "<div style='visibility:hidden'>"
-    "<p>Region: Global</p><p>Tier: Standard</p></div>",
-    "<dialog><p>Region: Global</p><p>Tier: Standard</p></dialog>",
+    "<p>Region: EU</p><p>Tier: Enterprise</p></div>",
+    "<dialog><p>Region: EU</p><p>Tier: Enterprise</p></dialog>",
 ])
 def test_hidden_region_or_tier_declaration_never_fills_visible_scope(hidden):
     ev = analyze(
@@ -133,9 +133,8 @@ def test_hidden_region_or_tier_declaration_never_fills_visible_scope(hidden):
     )
     x = ev["pricing_observations"][0]
     assert x["region"] is None and x["tier_or_plan"] is None
-    assert x["comparable_candidate"] is False
-    assert "missing_explicit_region" in x["normalization_blockers"]
-    assert "missing_explicit_tier_or_plan" in x["normalization_blockers"]
+    assert x["region_applicability"] == "assumed_global"
+    assert x["tier_applicability"] == "assumed_standard"
 
 
 def test_hidden_conflicting_currency_must_not_discard_valid_visible_currency():
@@ -185,8 +184,8 @@ def test_hidden_local_plan_and_region_inside_visible_card_do_not_apply():
     ev = analyze(
         "<section class='pricing-card'>"
         "<h3>Visible Service</h3>"
-        "<div hidden><p>Region: Global</p>"
-        "<p>Tier: Standard</p></div>"
+        "<div hidden><p>Region: EU</p>"
+        "<p>Tier: Enterprise</p></div>"
         "<p>Input price: USD 1.25 / MTok</p>"
         "</section>"
     )
@@ -194,7 +193,7 @@ def test_hidden_local_plan_and_region_inside_visible_card_do_not_apply():
     x = ev["pricing_observations"][0]
     assert x["currency"] == "USD"
     assert x["region"] is None and x["tier_or_plan"] is None
-    assert x["comparable_candidate"] is False
+    assert x["region_applicability"] == "assumed_global"
 
 
 def test_visible_card_scope_remains_positive_after_hidden_scope_exclusion():

@@ -175,13 +175,16 @@ def table_declarations(main):
             scoped = []
             if page_currency:
                 scoped.append(page_currency)
-            # Multiple values for one dimension are ambiguous, not first wins.
+            # Conflicting values never apply, but stay recorded so an unstated
+            # dimension can be told apart from a contradictory one.
             by_dimension = {}
             for d in pending:
                 by_dimension.setdefault(d["dimension"], []).append(d)
             for group in by_dimension.values():
                 if len({row["value"].lower() for row in group}) == 1:
                     scoped.append(group[-1])
+                else:
+                    scoped.extend(dict(row, conflict=True) for row in group)
             result[id(node)] = scoped[:MAX_DECLARATIONS_PER_TABLE]
             pending.clear()
             recent = 0
@@ -208,6 +211,13 @@ def table_declarations(main):
     return result
 
 
+def scope_conflicts(declarations):
+    """Region/tier dimensions declared with contradictory values."""
+    return sorted({row["dimension"] for row in declarations if row.get("conflict")
+                   and row["dimension"] in ("region", "tier_or_plan")})
+
+
 def scoped_text(declarations):
     """Use original observed words so every inferred dimension is auditable."""
-    return " ".join(row["evidence_text"] for row in declarations)
+    return " ".join(row["evidence_text"] for row in declarations
+                    if not row.get("conflict"))

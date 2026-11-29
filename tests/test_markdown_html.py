@@ -52,6 +52,19 @@ def test_markdoc_tables_become_html_tables_and_tags_are_dropped():
     assert "<pre>" not in page
 
 
+def test_tabs_keep_distinct_rate_identities():
+    batch = MARKDOC.replace('title="Standard"', 'title="Batch"').split("{% tabs %}")[1]
+    page = markdown_to_html(MARKDOC.replace("{% /tabs %}", "") + batch)
+    assert "<h3>Gemini 4 Carbon (Standard)</h3>" in page
+    assert "<h3>Gemini 4 Carbon (Batch)</h3>" in page
+    source = next(s for s in load_sources() if s["id"] == "gemini_api_pricing")
+    item = list(PricingSpider(source_ids=source["id"]).parse_page(
+        TextResponse(source["url"], body=page.encode(),
+                     headers={"Content-Type": "text/html; charset=utf-8"}), source))[0]
+    models = {o["model_or_service"] for o in item["pricing_observations"]}
+    assert {"Gemini 4 Carbon (Standard)", "Gemini 4 Carbon (Batch)"} <= models
+
+
 def test_spider_extracts_pricing_rows_from_markdown_source():
     source = next(s for s in load_sources() if s["id"] == "gemini_api_pricing")
     spider = PricingSpider(source_ids=source["id"])
