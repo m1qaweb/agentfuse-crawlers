@@ -105,11 +105,19 @@ def test_v21_mismatched_provider_url_is_rejected(tmp_path):
         export({'openai_api_pricing': row}, {}, tmp_path, category='pricing')
 
 
-def test_legacy_truncated_table_snapshot_is_not_a_reliable_price_baseline():
+def test_truncated_table_snapshot_is_compared_with_partial_confidence():
     old = record('a', 'sha1', category='pricing')
     old['tables_truncated'] = True
     new = record('a', 'sha2', category='pricing')
-    assert compare({'a': new}, {'a': old})[0]['change_type'] == 'new_baseline'
+    change = compare({'a': new}, {'a': old})[0]
+    assert change['change_type'] == 'page_text_changed'
+    assert change['comparison_confidence'] == 'partial'
+
+
+def test_blocked_or_failed_pages_are_not_compared():
+    old = record('a', 'sha1')
+    new = dict(record('a', 'sha2'), status='http_error')
+    assert compare({'a': new}, {'a': old})[0]['change_type'] == 'not_captured'
 
 
 
@@ -227,14 +235,17 @@ def test_valid_source_identity_passes_and_wrong_provider_fails(tmp_path):
 
 
 
-def test_clipped_sections_must_not_generate_false_section_changes():
-    old = record("a", "old", sections=[section("release", "s1")])
+def test_clipped_sections_are_partial_and_never_reported_removed():
+    old = record("a", "old", sections=[section("release", "s1"), section("gone", "s3")])
     newer_section = section("release", "s2")
     newer_section["excerpt_truncated"] = True
     new = record("a", "new", sections=[newer_section])
+    new["sections_truncated"] = True
     changes = compare({"a": new}, {"a": old})
-    assert changes[0]["change_type"] == "not_captured"
-    assert review_queue({"a": new}, {"a": old}, changes) == []
+    assert changes[0]["comparison_confidence"] == "partial"
+    queue = review_queue({"a": new}, {"a": old}, changes)
+    assert [(x["change_type"], x["comparison_confidence"]) for x in queue] == [
+        ("section_modified", "partial")]
 
 
 def test_duplicate_items_in_same_job_are_rejected_at_import(tmp_path):

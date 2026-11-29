@@ -32,4 +32,4 @@ def test_registry_urls_match_the_manifest():
         assert entry["source_url"] == BY_ID[sid]["url"]
     summary = source_lifecycle_summary()
     assert summary["manifest_source_count"] == len(BY_ID)
-    assert summary["crawlable"] == len(BY_ID) - 19
+    assert summary["crawlable"] == len(BY_ID) - 20

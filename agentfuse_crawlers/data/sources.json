@@ -1527,7 +1527,7 @@
     "id": "weights_biases_weave_pricing",
     "provider": "Weights & Biases Weave",
     "category": "pricing",
-    "url": "https://wandb.ai/site/pricing/"
+    "url": "https://www.coreweave.com/forge-pricing"
   },
   {
     "id": "vellum_docs",
@@ -1983,7 +1983,7 @@
     "id": "linear_ai_docs",
     "provider": "Linear AI",
     "category": "documentation",
-    "url": "https://linear.app/docs/linear-ai"
+    "url": "https://linear.app/docs/ai-at-linear"
   },
   {
     "id": "linear_ai_pricing",
@@ -2001,7 +2001,7 @@
     "id": "sentry_seer_docs",
     "provider": "Sentry Seer",
     "category": "documentation",
-    "url": "https://docs.sentry.io/product/ai/"
+    "url": "https://docs.sentry.io/product/ai-in-sentry/seer/"
   },
   {
     "id": "sentry_seer_pricing",
@@ -2625,7 +2625,7 @@
     "id": "cloudinary_ai_changelog",
     "provider": "Cloudinary AI",
     "category": "changelog",
-    "url": "https://cloudinary.com/documentation/release_notes"
+    "url": "https://cloudinary.com/documentation/programmable_media_release_notes"
   },
   {
     "id": "remove_bg_api_docs",

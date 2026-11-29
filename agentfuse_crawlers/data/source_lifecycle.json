@@ -2,6 +2,13 @@
   "schema_version": "2.0",
   "description": "Sources not listed are active. quarantined/excluded/retired sources are never fetched; degraded sources are fetched and flagged.",
   "overrides": {
+    "portkey_pricing": {
+      "source_url": "https://portkey.ai/pricing",
+      "state": "retired",
+      "reason_code": "pricing_page_removed_after_acquisition",
+      "reference_url": "https://www.paloaltonetworks.com/ai-security/ai-gateway",
+      "next_action": "Add a new source if Palo Alto Networks publishes AI Gateway pricing."
+    },
     "v0_docs": {
       "source_url": "https://v0.app/docs",
       "state": "quarantined",

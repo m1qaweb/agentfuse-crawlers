@@ -234,7 +234,7 @@ def test_offline_comparator_rejects_mislabelled_github_ui_error_items():
         record["release_github_ui_error_placeholder_count"] = 1
         record["status"] = "captured"
     changes = compare({SID: new}, {SID: old})
-    assert changes[0]["change_type"] == "not_captured"
+    assert changes[0]["comparison_confidence"] == "partial"
     assert review_queue({SID: new}, {SID: old}, changes) == []
 
 

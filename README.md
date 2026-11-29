@@ -71,7 +71,11 @@ python -m scripts.compare_exports --current output/today.json \
     --previous output/yesterday.json --out-dir output/review
 ```
 
-The scope is reconstructed from each Item's `run_context`. Outputs are
+Every page that returned text is compared, including `needs_review` and
+`partial_capture` pages; each change carries `comparison_confidence`
+(`full` when both snapshots are complete, otherwise `partial`). Removals are
+only reported between complete snapshots. The scope is reconstructed from each
+Item's `run_context`. Outputs are
 `status.csv`, `changes.csv`, `section_changes.csv`, `review_queue.jsonl`,
 `snapshots.jsonl` and `summary.json`. A first run is a baseline, not a list of
 new announcements. `python -m scripts.download_zyte --job-id <id>` archives a

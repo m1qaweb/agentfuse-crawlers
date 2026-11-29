@@ -27,11 +27,11 @@ STATUS_FIELDS = [
     'sections_truncated', 'tables_truncated', 'review_status', 'error',
 ]
 CHANGE_FIELDS = [
-    'source_id', 'provider', 'category', 'change_type', 'previous_hash',
-    'current_hash', 'fetched_at_utc', 'source_url', 'review_status',
+    'source_id', 'provider', 'category', 'change_type', 'comparison_confidence',
+    'previous_hash', 'current_hash', 'fetched_at_utc', 'source_url', 'review_status',
 ]
 SECTION_FIELDS = [
-    'source_id', 'provider', 'category', 'change_type', 'section_id',
+    'source_id', 'provider', 'category', 'change_type', 'comparison_confidence', 'section_id',
     'heading', 'date_candidate', 'section_url', 'importance_hint',
     'review_status',
 ]
@@ -177,6 +177,19 @@ def _healthy(row):
     )
 
 
+USABLE_STATUSES = {"captured", "partial_capture", "needs_review"}
+
+
+def _usable(row):
+    """Fetched official text that can be diffed, even if imperfect."""
+    return bool(row and row.get("status") in USABLE_STATUSES
+                and row.get("content_sha256"))
+
+
+def _confidence(curr, old):
+    return "full" if _healthy(curr) and _healthy(old) else "partial"
+
+
 def _compatible_source(row, old):
     """Match official identity, product scope and extractor revisions.
 
@@ -194,7 +207,7 @@ def _compatible_source(row, old):
         "pricing_table_window_start", "pricing_table_window_limit",
         "documentation_evidence_schema",
         "documentation_parser_revision", "documentation_profile_sha256",
-        "documentation_product_scope", "source_format",
+        "documentation_product_scope", "source_format", "markdown_source_url",
     )
     return all(row.get(k) == old.get(k) for k in identity)
 
@@ -206,9 +219,9 @@ def compare(current, previous):
         old = previous.get(source_id)
         new_hash = item.get('content_sha256') or ''
         old_hash = (old.get('content_sha256') or '') if old else ''
-        if not _healthy(item):
+        if not _usable(item):
             kind = 'not_captured'
-        elif not old or not _healthy(old):
+        elif not _usable(old):
             kind = 'new_baseline'
         elif not _compatible_source(item, old):
             # Parser, product, source-registry or URL revision requires a
@@ -223,6 +236,9 @@ def compare(current, previous):
             'provider': item.get('provider', ''),
             'category': item.get('category', ''),
             'change_type': kind,
+            'comparison_confidence': (
+                _confidence(item, old) if kind in ('page_text_changed', 'unchanged') else ''
+            ),
             'previous_hash': old_hash,
             'current_hash': new_hash,
             'fetched_at_utc': item.get('fetched_at_utc', ''),
@@ -275,17 +291,25 @@ def _release_diffs(current, previous):
         )
         if (curr.get('release_events_schema') not in {'1.0', '1.1'}
                 or old.get('release_events_schema') != curr.get('release_events_schema')
-                or not ((_healthy(curr) and _healthy(old)) or version_only)):
+                or not ((_usable(curr) and _usable(old)) or version_only)):
             continue
         if (not _compatible_source(curr, old)
-                or (curr.get('release_events_schema') == '1.0'
-                    and (curr.get('release_events_truncated')
-                         or old.get('release_events_truncated')))
-                or curr.get('release_event_identity_collision')
-                or old.get('release_event_identity_collision')):
+                or curr.get("release_github_ui_error_placeholder_count")
+                or old.get("release_github_ui_error_placeholder_count")):
             continue
+        confidence = _confidence(curr, old)
+        clipped = {x['event_id'] for row in (curr, old)
+                   for x in row.get('release_events', []) if x.get('body_text_truncated')}
+        colliding = {
+            event_id for row in (curr, old)
+            for event_id, count in Counter(
+                x['event_id'] for x in row.get('release_events', [])
+            ).items() if count > 1
+        }
         previous_events = {x['event_id']: x for x in old.get('release_events', [])}
         for event in curr.get('release_events', []):
+            if event['event_id'] in colliding or event['event_id'] in clipped:
+                continue
             former = previous_events.get(event['event_id'])
             if (former is not None
                     and event['body_sha256'] == former.get('body_sha256')
@@ -312,6 +336,7 @@ def _release_diffs(current, previous):
                 'provider': curr.get('provider', ''),
                 'category': 'changelog',
                 'change_type': kind,
+                'comparison_confidence': confidence,
                 'event_id': event['event_id'],
                 'release_identity_basis': event.get('identity_basis', 'unrecorded'),
                 'title': event.get('title', ''),
@@ -360,9 +385,10 @@ def _pricing_rate_diffs(current, previous):
             continue
         if (curr.get("pricing_evidence_schema") != "1.0"
                 or old.get("pricing_evidence_schema") != "1.0"
-                or not _healthy(curr) or not _healthy(old)
+                or not _usable(curr) or not _usable(old)
                 or not _compatible_source(curr, old)):
             continue
+        confidence = _confidence(curr, old)
 
         def comparable_map(row):
             found = {}
@@ -405,6 +431,7 @@ def _pricing_rate_diffs(current, previous):
                 "provider": curr.get("provider", ""),
                 "category": "pricing",
                 "change_type": kind,
+                "comparison_confidence": confidence,
                 "observation_id": key,
                 "model_or_service": observation.get("model_or_service"),
                 "price_dimension": observation.get("price_dimension"),
@@ -458,12 +485,12 @@ def _section_diffs(current, previous):
         ):
             # Structural price observations supersede generic headings.
             continue
-        if not old or not _healthy(curr) or not _healthy(old):
+        if not _usable(curr) or not _usable(old):
             continue
         if not _compatible_source(curr, old):
             continue
-        if any(x.get('sections_truncated') for x in (curr, old)):
-            continue
+        confidence = _confidence(curr, old)
+        complete = not any(x.get('sections_truncated') for x in (curr, old))
         old_sections = {s['section_id']: s for s in old.get('sections', [])}
         new_sections = {s['section_id']: s for s in curr.get('sections', [])}
         if not old_sections or not new_sections:
@@ -471,25 +498,29 @@ def _section_diffs(current, previous):
         for key, section in sorted(new_sections.items()):
             was = old_sections.get(key)
             if was is None:
+                if not complete:
+                    continue  # A truncated list may just have shifted.
                 kind = 'section_added'
             elif section.get('sha256') != was.get('sha256'):
                 kind = 'section_modified'
             else:
                 continue
-            changes.append(_section_record(curr, section, kind))
-        for key, section in sorted(old_sections.items()):
-            if key not in new_sections:
-                changes.append(_section_record(curr, section, 'section_removed'))
+            changes.append(_section_record(curr, section, kind, confidence))
+        if complete:
+            for key, section in sorted(old_sections.items()):
+                if key not in new_sections:
+                    changes.append(_section_record(curr, section, 'section_removed', confidence))
     return changes
 
 
-def _section_record(record, section, kind):
+def _section_record(record, section, kind, confidence="full"):
     words = section.get('heading', '') + ' ' + section.get('excerpt', '')[:800]
     return {
         'source_id': record['source_id'],
         'provider': record.get('provider', ''),
         'category': record.get('category', ''),
         'change_type': kind,
+        'comparison_confidence': confidence,
         'section_id': section['section_id'],
         'heading': section.get('heading', ''),
         'date_candidate': section.get('date_candidate', ''),
