@@ -10,7 +10,7 @@ import json
 import re
 
 from agentfuse_crawlers.rate_units import (
-    PRICE_MARKER, analyze_cell, clean,
+    OTHER_DOLLAR, PRICE_MARKER, analyze_cell, clean,
 )
 from agentfuse_crawlers.pricing_scope import (
     scope_conflicts, scoped_text, table_declarations,
@@ -256,6 +256,31 @@ def _model_label(row_label, context, caption):
         ) and not re.search(r"\b(?:pricing|billing|rates?)\b", part, re.I):
             return part
     return ""
+
+
+OTHER_CURRENCY = re.compile(
+    r"[€£¥₹]|(?<![A-Z])(?:EUR|GBP|CAD|AUD|JPY|INR|CHF)(?![A-Z])", re.I)
+
+
+def _page_shows_other_currency(main):
+    text = " ".join(
+        node for node in main.xpath(".//text()")
+        if not in_explicitly_nonvisible_context(node.getparent())
+    )
+    return bool(OTHER_CURRENCY.search(text) or OTHER_DOLLAR.search(text))
+
+
+def _revert_assumed_usd(obs):
+    obs.update({
+        "currency": None,
+        "currency_attribution": "unqualified_symbol",
+        "normalized_amount_decimal": None,
+        "review_quote_amount_decimal": None,
+        "review_quote_candidate": False,
+        "comparable_candidate": False,
+        "normalization_blockers": list(dict.fromkeys(
+            [*obs["normalization_blockers"], "missing_explicit_currency"])),
+    })
 
 
 def extract_pricing_evidence(main, source_url, source_id, *,
@@ -624,6 +649,10 @@ def extract_pricing_evidence(main, source_url, source_id, *,
     scope_unresolved = bool(
         source_id == "oracle_oci_generative_ai_pricing" and relevant_total == 0
     )
+    if _page_shows_other_currency(main):
+        for x in observations:
+            if x.get("currency_attribution") == "dollar_sign_assumed_usd":
+                _revert_assumed_usd(x)
     comparable = [x for x in observations if x["comparable_candidate"]]
     states = sorted(set(x["price_state"] for x in observations))
     status = (

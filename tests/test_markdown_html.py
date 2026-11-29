@@ -35,10 +35,12 @@ MARKDOC = """# Gemini Developer API pricing
 """
 
 
-def test_only_explicit_md_urls_with_markdown_types_are_converted():
+def test_only_explicit_md_and_llms_txt_urls_with_markdown_types_are_converted():
     assert is_markdown_url("https://aistudio.google.com/docs/pricing.md")
+    assert is_markdown_url("https://docs.convex.dev/llms.txt")
     assert not is_markdown_url("https://aistudio.google.com/docs/pricing")
     assert is_markdown_response("https://x.dev/a.md", "text/markdown; charset=utf-8")
+    assert is_markdown_response("https://docs.x.dev/llms.txt", "text/plain; charset=utf-8")
     assert not is_markdown_response("https://x.dev/a.md", "application/json")
     assert not is_markdown_response("https://x.dev/a", "text/markdown")
 

@@ -108,16 +108,16 @@ def test_hidden_stale_table_must_not_create_a_second_comparable_price(container)
     "<details><p>All prices are in USD.</p></details>",
     "<div inert><p>All prices are in USD.</p></div>",
 ])
-def test_hidden_global_currency_never_normalizes_a_visible_dollar_price(hidden):
+def test_visible_dollar_price_is_usd_even_when_usd_declaration_is_hidden(hidden):
     ev = analyze(hidden + scopes(currency=False) + table(
         amount="$1.25 / MTok", caption="Prices per 1M tokens"
     ))
     assert ev["pricing_observation_count"] == 1
     obs = ev["pricing_observations"][0]
-    assert obs["currency"] is None
-    assert obs["normalized_amount_decimal"] is None
-    assert obs["comparable_candidate"] is False
-    assert "missing_explicit_currency" in obs["normalization_blockers"]
+    assert obs["currency"] == "USD"
+    assert obs["currency_attribution"] == "dollar_sign_assumed_usd"
+    assert obs["normalized_amount_decimal"] == "1.25"
+    assert obs["comparable_candidate"] is True
 
 
 @pytest.mark.parametrize("hidden", [

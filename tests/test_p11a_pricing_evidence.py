@@ -40,32 +40,30 @@ def test_unstated_region_and_tier_default_to_global_standard_rate():
     assert x["normalized_amount_decimal"] == "12.50"
     assert x["comparable_candidate"] is True
     assert page["pricing_comparable_candidate_count"] == 1
-    assert page["pricing_parser_revision"] == "evidence_quote_v9_assumed_global_standard"
+    assert page["pricing_parser_revision"] == "evidence_quote_v10_dollar_usd"
     assert page["approved_for_advisor"] is False
 
 
-def test_openai_like_dollar_sign_never_becomes_usd_or_review_quote():
+def test_openai_like_dollar_sign_is_usd_when_page_shows_no_other_currency():
     page = ev("<p>Prices per 1M tokens.</p>" + table("$2.00"))
     x = page["pricing_observations"][0]
     assert x["observed_single_amount_decimal"] == "2.00"
-    assert x["currency"] is None
-    assert x["currency_attribution"] == "unqualified_symbol"
-    assert x["review_quote_candidate"] is False
-    assert x["review_quote_amount_decimal"] is None
-    assert x["comparable_candidate"] is False
+    assert x["currency"] == "USD"
+    assert x["currency_attribution"] == "dollar_sign_assumed_usd"
+    assert x["comparable_candidate"] is True
 
 
-def test_next_table_local_currency_is_not_global_or_inferred():
+def test_next_table_also_assumes_usd_from_dollar_sign():
     page = ev(
         "<p>Region: Global</p><p>Tier: Standard</p>"
-        "<p>Prices per 1M tokens.</p><p>Prices in USD.</p>"
-        + table("$1.00")
-        + table("$2.00")
+        "<p>Prices in USD.</p>"
+        + table("$1.00", caption="Prices per 1M tokens")
+        + table("$2.00", caption="Prices per 1M tokens")
     )
     first, second = page["pricing_observations"]
     assert first["currency"] == "USD" and first["comparable_candidate"]
-    assert second["currency"] is None
-    assert not second["comparable_candidate"]
+    assert second["currency"] == "USD" and second["comparable_candidate"]
+    assert second["currency_attribution"] == "dollar_sign_assumed_usd"
 
 
 def test_explicit_cross_region_and_cross_plan_equality_is_scoped_not_guessed():
@@ -201,8 +199,8 @@ def test_assumed_scope_rate_is_keyed_as_global_standard_for_deltas():
     assert _pricing_delta(item, item) == []
 
 
-def test_unparseable_amount_stays_out_of_deltas():
+def test_contact_sales_stays_out_of_deltas():
     from scripts.evaluate_run import _priced_map
-    page = ev("<p>Prices per 1M tokens.</p>" + table("$2.00"))
+    page = ev("<p>Prices per 1M tokens.</p>" + table("Contact sales"))
     item = {"pricing_observations": page["pricing_observations"]}
     assert _priced_map(item) == {}

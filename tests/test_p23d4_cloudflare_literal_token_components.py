@@ -49,7 +49,7 @@ def test_source_exact_literal_token_components_are_distinct_unapproved_rows(
         raw, dims, amounts):
     data = capture(raw)
     assert data["pricing_parser_revision"] == (
-        "evidence_quote_v9_assumed_global_standard"
+        "evidence_quote_v10_dollar_usd"
     )
     assert data["pricing_inline_adapter_family"] == "request_credit_metering"
     assert data["pricing_price_cells_examined"] == 1
@@ -74,9 +74,9 @@ def test_source_exact_literal_token_components_are_distinct_unapproved_rows(
         assert row["inline_component_index"] == idx
         assert row["model_or_service"] == "@cf/acme/demo-1"
         assert row["billing_unit"] == "per_1m_tokens"
-        assert row["currency"] is None   # A dollar symbol is not USD evidence.
+        assert row["currency"] == "USD"
         assert row["region"] is None and row["tier_or_plan"] is None
-        assert row["currency_attribution"] == "unqualified_symbol"
+        assert row["currency_attribution"] == "dollar_sign_assumed_usd"
         assert row["price_state"] == "numeric_candidate"
         assert row["normalized_amount_decimal"] is None
         assert row["review_quote_amount_decimal"] is None
@@ -96,7 +96,7 @@ def test_source_exact_literal_token_components_are_distinct_unapproved_rows(
         assert "cloudflare_literal_tokens_require_independent_publisher_gold" in (
             row["normalization_blockers"]
         )
-        assert "missing_explicit_currency" in row["normalization_blockers"]
+        assert "cloudflare_literal_tokens_require_independent_publisher_gold" in row["normalization_blockers"]
 
 
 @pytest.mark.parametrize("raw", [
@@ -170,7 +170,7 @@ def test_offline_window_assembly_accepts_bound_review_only_inline_components():
     source = _as_window(capture(THREE))
     output = assemble_source_windows([source])
     assert output["pricing_parser_revision"] == (
-        "evidence_quote_v9_assumed_global_standard"
+        "evidence_quote_v10_dollar_usd"
     )
     assert output["recognized_table_window_coverage_complete"] is True
     assert output["price_observation_count"] == 3

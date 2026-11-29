@@ -477,7 +477,7 @@
         {
           "source_id": "openrouter_pricing",
           "category": "pricing",
-          "official_source_url": "https://openrouter.ai/pricing",
+          "official_source_url": "https://openrouter.ai/docs/models",
           "manifest_provider_label": "OpenRouter"
         }
       ]

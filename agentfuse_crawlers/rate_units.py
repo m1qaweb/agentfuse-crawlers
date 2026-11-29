@@ -1,8 +1,9 @@
 """Strict, deterministic pricing-unit and amount parsing.
 
-No implicit USD, no currency inferred from an unqualified '$', no dates
-invented from scrape timestamps. Incomplete dimensions remain unverified raw
-evidence; only explicitly scoped values produce an unapproved Decimal string.
+A bare "$" is treated as USD when the page shows no other currency; CA$/A$/€
+and named codes still block that assumption. Incomplete dimensions remain
+unverified raw evidence; only explicitly scoped values produce an unapproved
+Decimal string. Dates are never invented from scrape timestamps.
 """
 
 import re
@@ -10,6 +11,9 @@ from decimal import Decimal, InvalidOperation
 
 CURRENCY_CODES = frozenset({"USD", "EUR", "GBP", "CAD", "AUD", "JPY", "INR", "CHF"})
 CURRENCY_RE = re.compile(r"(?<![A-Z])(?:USD|EUR|GBP|CAD|AUD|JPY|INR|CHF)(?![A-Z])", re.I)
+# A bare "$" means USD unless the context shows another dollar currency.
+OTHER_DOLLAR = re.compile(
+    r"(?:\b(?:A|AU|C|CA|NZ|HK|S|SG|R|MX|NT)\$)|\b(?:NZD|HKD|SGD|MXN|BRL|TWD)\b", re.I)
 PRICE = re.compile(
     r"(?<![\w.])(?:(USD|EUR|GBP|CAD|AUD|JPY|INR|CHF)\s*)?"
     r"([$€£¥])?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,8})?|\d+(?:\.\d{1,8})?)"
@@ -211,6 +215,14 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
     heading = clean(column_header, 500)
     row_name = clean(row_header, 350)
     currency = detect_currency(raw, heading, table_caption, context)
+    contextual_text = " ".join((raw, heading, row_name, table_caption, context))
+    dollar_assumed = bool(
+        currency is None and "$" in raw
+        and not CURRENCY_RE.search(contextual_text)
+        and not OTHER_DOLLAR.search(contextual_text)
+    )
+    if dollar_assumed:
+        currency = "USD"
     # A vendor may explicitly print '/ MTok' inside the price cell itself.
     # This is a stated billing denominator, never inferred from a dollar sign.
     unit = detect_unit(raw, heading, row_name, table_caption, context)
@@ -299,6 +311,7 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
         "tier_applicability": ("explicit_scope" if tier else
                                "conflicting" if tier_conflict else "assumed_standard"),
         "currency_attribution": (
+            "dollar_sign_assumed_usd" if dollar_assumed else
             "explicit_currency_code" if currency else
             "unqualified_symbol" if "$" in raw else "unresolved"
         ),

@@ -87,7 +87,7 @@ def test_family_profiles_are_exact_source_review_only_and_never_approve_prices()
 def test_explicit_three_amounts_become_three_unapproved_typed_review_rows():
     ev = parse(row(COMPOUND))
     assert ev["pricing_parser_revision"] == (
-        "evidence_quote_v9_assumed_global_standard"
+        "evidence_quote_v10_dollar_usd"
     )
     assert ev["pricing_inline_adapter_revision"] == REVISION
     assert ev["pricing_inline_adapter_family"] == "model_token_matrix"
@@ -210,19 +210,17 @@ def test_gemini_effective_date_cells_not_split_into_fake_current_price():
     assert ev["pricing_comparable_candidate_count"] == 0
 
 
-def test_missing_currency_plan_and_region_remain_unspecified_in_components():
+def test_inline_dollar_components_assume_usd_without_filling_region_or_tier():
     ev = parse(
         row("Input: $1.00 / 1M tokens; Output: $4.00 / 1M tokens"),
         caption="per 1M tokens", headings="<h2>Model pricing</h2>",
     )
     assert ev["pricing_inline_rate_cells_split"] == 1
-    assert ev["pricing_review_quote_candidate_count"] == 0
     for candidate in ev["pricing_observations"]:
-        assert candidate["currency"] is None
+        assert candidate["currency"] == "USD"
+        assert candidate["currency_attribution"] == "dollar_sign_assumed_usd"
         assert candidate["tier_or_plan"] is None
         assert candidate["region"] is None
-        assert candidate["normalized_amount_decimal"] is None
-        assert not candidate["comparable_candidate"]
 
 
 def test_unverified_compound_is_not_safely_comparable_even_if_scope_explicit():
@@ -360,7 +358,7 @@ def _fireworks_capture(**kwargs):
 def test_fireworks_official_semantic_legend_creates_six_unverified_rates():
     p = _fireworks_capture()
     assert p["pricing_parser_revision"] == (
-        "evidence_quote_v9_assumed_global_standard"
+        "evidence_quote_v10_dollar_usd"
     )
     assert p["pricing_inline_adapter_family"] == "model_token_matrix"
     assert p["pricing_price_cells_examined"] == 2

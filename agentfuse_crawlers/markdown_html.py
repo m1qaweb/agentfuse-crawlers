@@ -24,7 +24,8 @@ TAB_OPEN = re.compile(r"^\s*\{%\s*tab\s+title=\"([^\"]+)\"[^%]*%\}\s*$")
 
 
 def is_markdown_url(url):
-    return urlsplit(url).path.endswith(".md")
+    path = urlsplit(url).path.rstrip("/").lower()
+    return path.endswith(".md") or path.endswith("/llms.txt") or path == "llms.txt"
 
 
 def is_markdown_response(url, content_type):

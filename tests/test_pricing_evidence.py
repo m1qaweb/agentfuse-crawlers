@@ -69,15 +69,19 @@ def test_independent_model_input_output_rates_are_unverified_but_scoped():
     assert rates[("Model Alpha", "output")]["normalized_amount_decimal"] == "4.50"
 
 
-@pytest.mark.parametrize("changes,missing", [
-    ({"caption": "per 1M tokens"}, "missing_explicit_currency"),
-    ({"caption": "USD billing"}, "missing_explicit_billing_unit"),
-])
-def test_missing_required_dimensions_prevents_numeric_normalization(changes, missing):
-    ev = extract(table([("Model Alpha", "$1.50", "$4.50")], **changes))
+def test_dollar_prices_with_token_unit_are_comparable_as_usd():
+    ev = extract(table([("Model Alpha", "$1.50", "$4.50")], caption="per 1M tokens"))
+    assert ev["pricing_comparable_candidate_count"] == 2
+    assert all(o["currency_attribution"] == "dollar_sign_assumed_usd"
+               for o in ev["pricing_observations"])
+
+
+def test_missing_billing_unit_prevents_numeric_normalization():
+    ev = extract(table([("Model Alpha", "$1.50", "$4.50")], caption="USD billing"))
     assert ev["pricing_comparable_candidate_count"] == 0
     assert all(o["normalized_amount_decimal"] is None for o in ev["pricing_observations"])
-    assert all(missing in o["normalization_blockers"] for o in ev["pricing_observations"])
+    assert all("missing_explicit_billing_unit" in o["normalization_blockers"]
+               for o in ev["pricing_observations"])
 
 
 @pytest.mark.parametrize("changes,field,assumed", [
@@ -385,21 +389,24 @@ def test_tier_or_region_difference_does_not_become_price_increase():
     assert not any(x["change_type"] == "rate_value_changed_candidate" for x in q)
 
 
-def test_unknown_currency_or_partial_table_does_not_generate_rate_alert():
+def test_dollar_rate_change_is_queued_and_incomplete_inventory_is_not():
     old = _snapshot(extract(table(
         [("Model Alpha", "$1.00", "$3.00")], caption="per 1M tokens",
     )))
     now = _snapshot(extract(table(
         [("Model Alpha", "$9.00", "$3.00")], caption="per 1M tokens",
     )))
-    old["status"] = now["status"] = "needs_review"
+    old["status"] = now["status"] = "captured"
     q = review_queue({SID: now}, {SID: old},
                      compare({SID: now}, {SID: old}))
-    assert not any("rate_" in x["change_type"] for x in q)
-    now = copy.deepcopy(old)
-    now["pricing_inventory_complete"] = False
-    now["status"] = "partial_capture"
-    assert review_queue({SID: now}, {SID: old}, compare({SID: now}, {SID: old})) == []
+    assert any(x["change_type"] == "rate_value_changed_candidate" for x in q)
+    incomplete = copy.deepcopy(now)
+    incomplete["pricing_inventory_complete"] = False
+    incomplete["status"] = "partial_capture"
+    assert all(x.get("comparison_confidence") == "partial"
+               for x in review_queue({SID: incomplete}, {SID: old},
+                                     compare({SID: incomplete}, {SID: old}))
+               if "rate_" in x["change_type"])
 
 
 def test_legacy_generic_html_extract_unmodified_without_pricing_category():

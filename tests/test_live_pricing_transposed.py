@@ -24,13 +24,14 @@ def test_live_transposed_matrix_preserves_context_and_blocks_comparison():
     data = extract_pricing_evidence(html.fromstring(page()), URL, SOURCE)
     rates = [r for r in data['pricing_observations'] if r.get('billing_time_band_candidate')]
     assert len(rates) == 12 and len({r['observation_id'] for r in rates}) == 12
-    assert data['pricing_parser_revision'] == 'evidence_quote_v9_assumed_global_standard'
+    assert data['pricing_parser_revision'] == 'evidence_quote_v10_dollar_usd'
     expected = {(model, dimension, band)
                 for model in ('deepseek-example-a', 'deepseek-example-b')
                 for dimension in ('cached_input', 'input', 'output')
                 for band in ('peak', 'off-peak')}
     assert {(r['model_or_service'], r['price_dimension'], r['billing_time_band_candidate']) for r in rates} == expected
-    assert all(r['billing_unit'] == 'per_1m_tokens' and r['currency'] is None for r in rates)
+    assert all(r['billing_unit'] == 'per_1m_tokens'
+               and r['currency_attribution'] == 'dollar_sign_assumed_usd' for r in rates)
     assert all(r['review_status'] == 'unverified' and not r['approved_for_advisor'] for r in rates)
     assert all(not r['comparable_candidate'] and not r['review_quote_candidate']
                and r['normalized_amount_decimal'] is None for r in rates)

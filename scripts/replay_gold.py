@@ -185,7 +185,7 @@ def _rate_report():
         else:
             failures.append(i)
     negative = [
-        ("$1.50", "Region: Global Tier: Standard", "per 1M tokens"),  # ambiguous $
+        ("CA$1.50", "Region: Global Tier: Standard", "per 1M tokens"),  # non-US dollar
         ("USD 1.50", "Region: Global Tier: Standard", "USD"),  # missing unit
         ("USD 1.50*", "Region: Global Tier: Standard", "USD per 1M tokens"),
         ("USD 1.50 promotion", "Region: Global Tier: Standard", "USD per 1M tokens"),

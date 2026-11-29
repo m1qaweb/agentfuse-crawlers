@@ -441,7 +441,7 @@
     "id": "openrouter_pricing",
     "provider": "OpenRouter",
     "category": "pricing",
-    "url": "https://openrouter.ai/pricing"
+    "url": "https://openrouter.ai/docs/models"
   },
   {
     "id": "groqcloud_docs",
@@ -495,7 +495,7 @@
     "id": "ai21_labs_docs",
     "provider": "AI21 Labs",
     "category": "documentation",
-    "url": "https://docs.ai21.com/"
+    "url": "https://docs.ai21.com/llms.txt"
   },
   {
     "id": "ai21_labs_pricing",
@@ -1059,7 +1059,7 @@
     "id": "convex_docs",
     "provider": "Convex",
     "category": "documentation",
-    "url": "https://docs.convex.dev/"
+    "url": "https://docs.convex.dev/llms.txt"
   },
   {
     "id": "convex_pricing",
@@ -1101,7 +1101,7 @@
     "id": "jina_ai_docs",
     "provider": "Jina AI",
     "category": "documentation",
-    "url": "https://docs.jina.ai/"
+    "url": "https://docs.jina.ai/llms.txt"
   },
   {
     "id": "jina_ai_pricing",
@@ -1149,7 +1149,7 @@
     "id": "vectara_docs",
     "provider": "Vectara",
     "category": "documentation",
-    "url": "https://docs.vectara.com/"
+    "url": "https://docs.vectara.com/llms.txt"
   },
   {
     "id": "vectara_pricing",
@@ -1401,7 +1401,7 @@
     "id": "gumloop_docs",
     "provider": "Gumloop",
     "category": "documentation",
-    "url": "https://docs.gumloop.com/"
+    "url": "https://docs.gumloop.com/llms.txt"
   },
   {
     "id": "gumloop_pricing",
@@ -2451,7 +2451,7 @@
     "id": "heygen_api_docs",
     "provider": "HeyGen API",
     "category": "documentation",
-    "url": "https://developers.heygen.com/"
+    "url": "https://developers.heygen.com/llms.txt"
   },
   {
     "id": "heygen_api_pricing",
@@ -2463,7 +2463,7 @@
     "id": "synthesia_api_docs",
     "provider": "Synthesia API",
     "category": "documentation",
-    "url": "https://docs.synthesia.io/"
+    "url": "https://docs.synthesia.io/llms.txt"
   },
   {
     "id": "synthesia_api_pricing",

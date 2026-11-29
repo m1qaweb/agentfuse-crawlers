@@ -46,7 +46,7 @@ def test_explicit_cards_without_tables_generate_two_unapproved_typed_prices():
     assert ev["pricing_observation_count"] == 2
     assert ev["pricing_inventory_complete"] is True
     assert ev["pricing_coverage_status"] == "recognized_pricing_cards_scanned"
-    assert ev["pricing_parser_revision"] == "evidence_quote_v9_assumed_global_standard"
+    assert ev["pricing_parser_revision"] == "evidence_quote_v10_dollar_usd"
     obs = ev["pricing_observations"]
     assert {o["price_dimension"] for o in obs} == {"input", "output"}
     assert {o["normalized_amount_decimal"] for o in obs} == {"1.20", "4.10"}
@@ -99,14 +99,15 @@ def test_local_promo_card_not_promoted_to_regular_comparable_price():
     assert values[1]["price_state"] == "contact_sales"
 
 
-def test_missing_region_or_tier_must_not_be_defaulted_for_plan_cards():
+def test_card_dollar_rates_assume_usd_without_filling_region_or_tier_fields():
     ev = extract(card(scopes="", input_rate="$1.50 / MTok"))
     x = ev["pricing_observations"][0]
-    assert x["currency"] is None
+    assert x["currency"] == "USD"
+    assert x["currency_attribution"] == "dollar_sign_assumed_usd"
     assert x["region"] is None
     assert x["tier_or_plan"] is None
-    assert x["normalized_amount_decimal"] is None
-    assert x["comparable_candidate"] is False
+    assert x["normalized_amount_decimal"] == "1.50"
+    assert x["comparable_candidate"] is True
     assert all(v["approved_for_advisor"] is False for v in ev["pricing_observations"])
 
 

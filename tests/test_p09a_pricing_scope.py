@@ -30,18 +30,19 @@ def rate_table(*, amount="$1.20", model="Model Alpha", unit_caption=""):
     )
 
 
-def test_openai_like_unit_preamble_is_attached_without_fabricated_usd_region_or_tier():
+def test_openai_like_unit_preamble_with_dollar_prices_is_comparable_as_usd():
     # The observed OpenAI page had 'Prices per 1M tokens' separated from
     # its HTML tables; earlier code discarded this explicit denomination.
     ev = pricing("<p>Prices per 1M tokens.</p>" + rate_table())
     obs = ev["pricing_observations"][0]
     assert obs["billing_unit"] == "per_1m_tokens"
-    assert obs["currency"] is None
+    assert obs["currency"] == "USD"
+    assert obs["currency_attribution"] == "dollar_sign_assumed_usd"
     assert obs["region"] is None
     assert obs["tier_or_plan"] is None
-    assert obs["normalized_amount_decimal"] is None
-    assert obs["comparable_candidate"] is False
-    assert obs["normalization_blockers"] == ["missing_explicit_currency"]
+    assert obs["normalized_amount_decimal"] == "1.20"
+    assert obs["comparable_candidate"] is True
+    assert obs["normalization_blockers"] == []
     assert obs["scope_declarations"] == [{
         "dimension": "billing_unit", "value": "per_1m_tokens",
         "scope": "adjacent_preceding_text",
@@ -94,9 +95,13 @@ def test_complete_explicit_local_scope_is_comparable_but_remains_unapproved():
     assert len(obs["scope_declarations"]) == 4
 
 
-def test_unknown_currency_never_inferred_from_dollar_sign():
+@pytest.mark.parametrize("other", [
+    "<p>Also available in EUR.</p>", "<p>EU customers pay €1.10.</p>",
+    "<p>Prices shown in CA$ for Canada.</p>",
+])
+def test_dollar_sign_is_not_usd_when_page_shows_another_currency(other):
     ev = pricing("<p>Region: Global</p><p>Tier: Standard</p>"
-                 "<p>Prices per 1M tokens.</p>" + rate_table())
+                 "<p>Prices per 1M tokens.</p>" + rate_table() + other)
     obs = ev["pricing_observations"][0]
     assert obs["currency"] is None
     assert obs["normalized_amount_decimal"] is None
@@ -196,7 +201,7 @@ def test_marketing_claim_is_not_structured_rate_scope():
     )
     obs = ev["pricing_observations"][0]
     assert obs["region"] is None
-    assert obs["currency"] is None
+    assert obs["currency_attribution"] == "dollar_sign_assumed_usd"
     assert obs["billing_unit"] is None
 
 
@@ -207,7 +212,8 @@ def test_navigation_and_table_cell_declarations_cannot_be_inherited():
         + rate_table()
     )
     obs = ev["pricing_observations"][0]
-    assert obs["currency"] is None
+    assert obs["currency_attribution"] == "dollar_sign_assumed_usd"
+    assert obs["scope_declarations"][0]["dimension"] == "billing_unit"
     assert obs["billing_unit"] == "per_1m_tokens"
 
 
@@ -217,7 +223,9 @@ def test_page_wide_currency_declaration_after_first_table_not_applied():
         + "<p>All prices are in USD.</p>"
         + rate_table(model="Model B")
     )
-    assert all(o["currency"] is None for o in ev["pricing_observations"])
+    assert all(o["currency_attribution"] == "dollar_sign_assumed_usd"
+               and not any(d["dimension"] == "currency" for d in o["scope_declarations"])
+               for o in ev["pricing_observations"])
 
 
 def test_conditional_gemini_prices_still_blocked_even_with_complete_scope():
