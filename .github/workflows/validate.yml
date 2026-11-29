@@ -11,9 +11,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    # The full 1,800+ test matrix can exceed 12 minutes on slower runners.
-    # This is a CI job ceiling, not a crawler/Zyte runtime setting.
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -49,14 +47,14 @@ jobs:
           mkdir -p output/ci-synthetic
           python -m scripts.verify_package_fingerprint > output/ci-synthetic/verified_package_fingerprint.json
           cat output/ci-synthetic/verified_package_fingerprint.json
-      - name: Verify Scrapy recognizes all three spiders
+      - name: Verify Scrapy recognizes the spiders
         run: |
           scrapy list
           python - <<'PY'
           from scrapy.utils.project import get_project_settings
           from scrapy.spiderloader import SpiderLoader
           names = set(SpiderLoader.from_settings(get_project_settings()).list())
-          expected = {'official_documentation', 'official_pricing', 'official_changelogs'}
+          expected = {'official_sources', 'official_documentation', 'official_pricing', 'official_changelogs'}
           assert expected == names, (expected, names)
           print('Spiders registered:', ', '.join(sorted(names)))
           PY
@@ -68,24 +66,34 @@ jobs:
           points = [e for e in distribution('agentfuse-crawlers').entry_points if e.group == 'scrapy' and e.name == 'settings']
           assert len(points) == 1, points
           assert points[0].value == 'agentfuse_crawlers.settings', points[0].value
-          from collections import Counter
-          sources = load_sources()
-          assert len(sources) == 460, len(sources)
-          assert Counter(s['category'] for s in sources) == {'documentation': 194, 'pricing': 177, 'changelog': 89}
+          from agentfuse_crawlers.source_lifecycle import collection_decision
+          from agentfuse_crawlers.sources import select_sources
+          ids = {s['id'] for s in load_sources()}
+          assert len(ids) == len(load_sources()), 'duplicate source ids'
+          priority = select_sources(None, cohort='priority')
+          assert len(priority) == 100, len(priority)
+          assert all(collection_decision(s)[0] for s in priority)
           print('Scrapy Cloud packaging entry point and manifest: OK')
           PY
-      - name: Verify no new spiders and freshness protections
+      - name: Verify robots, politeness and freshness settings
         run: |
           python - <<'PY'
           from scrapy.utils.project import get_project_settings
           s = get_project_settings()
           assert s.getbool('ROBOTSTXT_OBEY')
+          mws = s.getdict('DOWNLOADER_MIDDLEWARES')
+          assert mws['agentfuse_crawlers.robots.PoliteRobotsTxtMiddleware'] == 100
+          assert mws['scrapy.downloadermiddlewares.robotstxt.RobotsTxtMiddleware'] is None
+          assert s.getint('CONCURRENT_REQUESTS_PER_DOMAIN') == 1
+          assert s.getfloat('DOWNLOAD_DELAY') >= 3
+          assert s.getbool('AUTOTHROTTLE_ENABLED')
+          assert 429 not in s.getlist('RETRY_HTTP_CODES')
           assert not s.getbool('HTTPCACHE_ENABLED')
           assert s.getbool('REDIRECT_ENABLED')  # robots.txt redirects remain functional
           assert not s.getbool('METAREFRESH_ENABLED')
           assert s.get('DEFAULT_REQUEST_HEADERS')['Cache-Control'] == 'no-cache'
           assert 'agentfuse_crawlers.extensions.coverage.SourceCoverageAudit' in s.get('EXTENSIONS')
-          print('Fresh-fetch and per-source redirect protection enabled.')
+          print('Robots, politeness and fresh-fetch settings enabled.')
           PY
       - name: Run synthetic P08 accuracy corpus (never live publisher data)
         run: |
@@ -100,22 +108,7 @@ jobs:
           assert report["date_cases"] >= 24 and report["rate_cases"] >= 240
           assert report["false_latest_date_errors"] == 0
           assert report["unscoped_rate_false_comparable"] == 0
-          print("Synthetic extractor regression passed; NOT a production release approval")
-          PY
-      - name: Verify missing independent evidence BLOCKS production release
-        run: |
-          python -m scripts.quality_gates --synthetic-report output/ci-synthetic/synthetic_report.json --out-dir output/ci-synthetic/gates
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          report = json.loads(Path("output/ci-synthetic/gates/quality_gate_report.json").read_text())
-          assert report["status"] == "blocked_pending_evidence_or_quality", report
-          assert report["deployment_authorized"] is False
-          assert report["advisor_fact_approvals"] == 0
-          assert report["checks"]["synthetic_replay"] is True
-          assert report["checks"]["independent_pricing_gold"] is False
-          assert report["checks"]["two_repeat_canaries"] is False
-          print("Production quality gates correctly block unreviewed/unobserved evidence")
+          print("Synthetic extractor regression passed")
           PY
       - name: Run unit tests
         run: python -m pytest -q

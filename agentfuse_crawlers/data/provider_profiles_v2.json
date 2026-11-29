@@ -97,19 +97,19 @@
         {
           "source_id": "gemini_api_docs",
           "category": "documentation",
-          "official_source_url": "https://ai.google.dev/gemini-api/docs",
+          "official_source_url": "https://aistudio.google.com/docs.md",
           "manifest_provider_label": "Google Gemini"
         },
         {
           "source_id": "gemini_api_pricing",
           "category": "pricing",
-          "official_source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+          "official_source_url": "https://aistudio.google.com/docs/pricing.md",
           "manifest_provider_label": "Google Gemini"
         },
         {
           "source_id": "gemini_api_changelog",
           "category": "changelog",
-          "official_source_url": "https://ai.google.dev/gemini-api/docs/changelog",
+          "official_source_url": "https://aistudio.google.com/docs/changelog.md",
           "manifest_provider_label": "Google Gemini"
         }
       ]

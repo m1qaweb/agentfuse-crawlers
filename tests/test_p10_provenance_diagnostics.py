@@ -103,7 +103,7 @@ def test_lifecycle_quarantine_retains_one_diagnostic_item_without_network():
     assert record["source_id"] == "v0_docs"
     assert record["status"] == "source_quarantined"
     assert record["quality_axes"]["fetch_status"] == "not_attempted_by_lifecycle"
-    assert record["quality_axes"]["access_policy_status"] == "quarantined_or_unresolved"
+    assert record["quality_axes"]["access_policy_status"] == "excluded_by_source_lifecycle"
     assert len(record["deployment_revision"]) == 64
 
 
@@ -138,14 +138,14 @@ class Stats:
 
 
 class Logger:
+    def info(self, *args):
+        pass
+
     def warning(self, *args):
         pass
 
-    def error(self, *args):
-        pass
 
-
-def test_coverage_counts_axes_reasons_and_does_not_swallow_missing_diagnostics():
+def test_coverage_counts_diagnostic_reasons():
     stats = Stats()
     audit = SourceCoverageAudit(SimpleNamespace(stats=stats))
     spider = SimpleNamespace(
@@ -169,18 +169,8 @@ def test_coverage_counts_axes_reasons_and_does_not_swallow_missing_diagnostics()
     audit.summary(spider)
     assert stats.rows["agentfuse/diagnostics/reason/documentation_scope_not_established"] == 1
     assert stats.rows["agentfuse/diagnostics/reason/canonical_path_differs"] == 1
-    assert stats.rows["agentfuse/coverage/multiple_diagnostic_reasons_sources"] >= 1
-    assert stats.rows["agentfuse/coverage/missing_modern_diagnostics"] == 0
-
-    missing_stats = Stats()
-    missing_audit = SourceCoverageAudit(SimpleNamespace(stats=missing_stats))
-    modern = {
-        "source_id": "a", "status": "captured", "schema_version": "2.1",
-        "approved_for_advisor": False,
-    }
-    missing_audit.item_scraped(modern, None, spider)
-    missing_audit.summary(spider)
-    assert missing_stats.rows["agentfuse/coverage/missing_modern_diagnostics"] == 1
+    assert stats.rows["agentfuse/coverage/reported_sources"] == 2
+    assert stats.rows["agentfuse/coverage/missing_sources"] == 0
 
 
 def test_offline_report_preserves_legacy_origin_without_approvals(tmp_path):

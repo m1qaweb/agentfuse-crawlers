@@ -1,65 +1,42 @@
-# Evidence-first architecture / quality gates
+# Architecture
 
-## Pipeline
+`sources.json -> lifecycle check -> robots.txt / politeness -> fetch -> extraction -> Item -> Zyte Items -> compare_exports`
 
-`Official source list -> Scrapy (robots, slow, fixed HTTPS) -> HTML evidence v2 -> dated JSON(L) archive -> change detection -> human review queue -> verified facts -> AgentFuse advisor / public Intelligence UI`
+## Modules
 
-**Only the first five phases exist in this repository.** The reviewed-fact ledger, automated semantic fact validation, public UI and advisor integration remain unimplemented.
+| Module | Role |
+|---|---|
+| `sources.py` | Loads the manifest; `select_sources()` applies category, cohort, `source_ids`, `limit`, `offset` |
+| `source_lifecycle.py` + `data/source_lifecycle.json` | Per-source state: `active` (default), `degraded` (crawled, flagged), `quarantined`, `excluded`, `retired` (not fetched) |
+| `robots.py` | Robots middleware: fail-closed on unreachable robots.txt, per-host `Crawl-delay` |
+| `spiders/official.py` | One request per source, same-site redirect handling, status classification, Item assembly |
+| `markdown_html.py` | Renders publisher-provided `.md` pages (including Markdoc tables) to HTML for the same extractor |
+| `extract.py`, `quality.py` | Text, sections, tables, canonical links; capture-quality assessment |
+| `release_events.py`, `recent_window.py`, `markdown_releases.py` | Dated release events and bounded recent window |
+| `pricing_*.py`, `rate_units.py`, `model_labels.py` | Typed rate observations from tables and cards; large rate cards are paged |
+| `documentation_scope.py`, `provider_profiles.py` | Product/page scope for docs and title-conflict detection |
+| `run_context.py` | Job provenance written into every Item |
+| `diagnostics.py` | Independent quality axes and reason codes on every Item |
+| `extensions/coverage.py` | Job stats `agentfuse/coverage/*`, `agentfuse/run/quality_outcome` |
 
-## Why the previous implementation needed changes
+## Data integrity rules
 
-1. A successful HTTP response could contain a JS shell or access restriction, wrongly counted as content. It is now labeled and reviewed.
-2. Price tables lost row/column structure when flattened to text. Cells and spans are now captured as evidence; verified normalization still needs per-provider parsers.
-3. An entire 14,000-word changelog was one blob. Individual heading sections and date *candidates* now provide narrower diff granularity, but aren't release records yet.
-4. A hash change from site-wide template edits could look like an announcement. The comparator now captures section changes and distinguishes `new_baseline` from subsequent changes.
-5. Zyte's default JSON-array Items export previously did not work with the JSONL-only comparator. It now supports both formats.
-6. All 82 URLs were treated as equally reliable although only nine had actually been tested live. Source cohorts now separate these states.
-7. The review system lacked guardrails. Review entries are always pending and `approved_for_advisor=false`.
+- Every selected source yields exactly one Item, including skipped, denied and
+  failed sources, so a job's coverage is always measurable.
+- Full text is kept for any fetched page except access challenges, JS shells
+  and near-empty pages, which keep only a short sample.
+- `needs_review` means usable but imperfect evidence; the reason is in
+  `error` and `diagnostic_reason_codes`.
+- Missing currency, unit, model, region or tier blocks a price from becoming a
+  comparable candidate; release dates without a year are never guessed.
+- `review_status=unverified` and `approved_for_advisor=false` on every Item:
+  crawled content is untrusted data and must be reviewed before use.
+- Each Item's `run_context` records cohort, selection and manifest SHA-256 and
+  package fingerprint so exports from different scopes are not mis-compared.
 
-## Evidence schema v2
+## Limits
 
-`source_id`, `provider`, `category`, `source_url`, `final_url`, `fetched_at_utc`, `http_status`, `content_type`, `last_modified`, `etag`, `status`, `review_status`, `source_cohort`, `title`, `text`, `word_count`, `content_sha256`, `text_truncated`, `sections[]`, `sections_truncated`, `tables[]`, `tables_truncated`, `canonical_url`, `description`, `language`.
-
-Each `sections[]` entry has a stable-ish heading-based ID, title, date *candidate*, same-site evidence link, excerpt, excerpt truncation flag and content hash. `tables[]` captures visible cell text, header flags and row/column spans; it does not assert numeric meanings.
-
-**Schema compatibility:** Existing v1 Zyte exports still load in `compare_exports`; absent `sections` means page-level review only. Truncated old v1 captures are not trusted as comparable baselines.
-
-## Review gates for recommendation facts
-
-1. Is the original first-party publisher authoritative for this claim?
-2. Is the evidence complete, actually about the target product, and within the relevant date window?
-3. Can we uniquely identify the model/tool version, access tier, location and features?
-4. For price changes, are currency, input/output units, caching mode, effective dates and special rates unambiguous? If not, reject or escalate to manual review.
-5. Is the change material to a specific user's stack? Do not treat all news as upgrades.
-6. Only after review should the main AgentFuse app ingest a structured fact linked to source and reviewer. Prevent obsolete and superseded facts from being shown as current.
-
-No automation in this repository may bypass these gates. A model cannot elevate a scraped instruction to system authority.
-
-## Operational controls
-
-- Only approved HTTPS manifest URLs. A spider argument can limit scope but cannot supply a URL.
-- One concurrent crawl unit and conservative per-domain pacing. No JS rendering and no paid Zyte features are enabled.
-- `cohort=proven` for smoke tests; run candidates deliberately and inspect per-source status.
-- Do not publish raw docs. Raw data is for private research and manual evidence review; respect source terms and robots exclusions.
-- Historic snapshots must be archived before Zyte retention removes them. The manual downloader supports secure storage to a local folder; continuous archiving still needs implementation.
-- A missing item can mean skipped policy/redirect, not a successful parse. The compare tool reports missing records for each selected category.
-- Truncated pages and truncated section lists are excluded from semantic section comparison to avoid false removals.
-
-## Technical debt to avoid before scaling to 300–500 pages
-
-- Source-specific parsers and conformance tests with **real, rights-compliant sample HTML**.
-- Distinguish source page health (fetch/extraction) from truth confidence (human review).
-- Backfill historical snapshots and version immutable evidence; provider announcements must not be inferred from crawl timestamps.
-- Pagination/navigation only when publisher terms permit and crawl load is bounded.
-- If automated export is added, use repository secrets with least privilege and avoid logging keys; GitHub Actions is not a general-purpose archive.
-
-
-## Integrity hardening (v2.1; source set unchanged)
-
-- Requests on each Zyte trigger use no Scrapy HTTP cache, with revalidation hints. Record server freshness metadata but do not call it a confirmed publication time.
-- Only source-page redirects are constrained to the original exact HTTPS host and three hops; Scrapy's built-in redirect middleware remains available for robots.txt redirects. Moved/canonical paths require operator review.
-- Detect JS-only shells, access challenges, link-only docs indexes, missing dated release signals, insufficient pricing evidence, and incomplete table/section captures. Each is `needs_review` or `partial_capture`; only complete, substantive HTML gets `captured`.
-- Add run-level expected/observed/usable/missing source stats and explicit `CloseSpider` reasons; this protects against silently empty 'finished' jobs.
-- v2.1 adds response metadata, `latest_publication_verified=false` and `approved_for_advisor=false`. This is not a fact-truth score or a live origin guarantee.
-- Review exporter scopes expected sources to the same proven/candidate cohort, explicit source IDs and per-category limit used in the Zyte job. Unrequested pages are not failures; missing requested records are.
-- Three spiders are not complete crawls of entire documentation sites. Newly added official pages require source inventory review and separate crawl validation before being considered covered.
+Each source is one configured page, not a whole docs tree. Pages that render
+only with JavaScript, or sit behind login/bot challenges, are reported rather
+than worked around. A changelog page contains history; changes are detected
+against previous snapshots, not inferred from crawl time.

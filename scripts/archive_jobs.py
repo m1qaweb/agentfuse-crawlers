@@ -23,7 +23,9 @@ from pathlib import Path
 from agentfuse_crawlers.sources import load_sources
 
 JOB_ID = re.compile(r"^[0-9]+/[0-9]+/[0-9]+$")
+# None: the combined spider emits every category in one job.
 SPIDERS = {
+    "official_sources": None,
     "official_documentation": "documentation",
     "official_pricing": "pricing",
     "official_changelogs": "changelog",
@@ -35,11 +37,8 @@ MAX_ITEM_BYTES = 950_000
 MAX_TOTAL_BYTES = 400_000_000
 ENVELOPE_SCHEMA = "1.0"
 ALLOWED_ARGS = (
-    "cohort", "source_ids", "limit", "offset", "confirm_full_inventory",
-    "expected_manifest_sha256", "expected_selection_ids_sha256",
-    "expected_source_registry_sha256", "collection_mode",
-    "bulk_run_plan_id", "expected_bulk_plan_sha256",
-    "expected_deployment_package_sha256",
+    "cohort", "source_ids", "limit", "offset",
+    "pricing_table_offset", "pricing_table_limit",
 )
 STATS_KEYS = (
     "item_scraped_count", "elapsed_time_seconds", "finish_reason",
@@ -48,11 +47,7 @@ STATS_KEYS = (
     "agentfuse/coverage/expected_sources",
     "agentfuse/coverage/reported_sources", "agentfuse/coverage/missing_sources",
     "agentfuse/coverage/duplicate_sources",
-    "agentfuse/coverage/lifecycle_skipped_sources",
-    "agentfuse/coverage/quarantined_sources",
-    "agentfuse/coverage/policy_unresolved_sources",
-    "agentfuse/coverage/provenance_errors",
-    "agentfuse/coverage/approved_for_advisor_anomalies",
+    "agentfuse/coverage/captured_sources",
     "agentfuse/run/quality_outcome",
 )
 
@@ -137,14 +132,8 @@ def _job_details(job_id, meta):
         raise ValueError("Malformed spider_args metadata")
     # An arbitrary spider arg could contain a private value. Archive ONLY
     # expected scope arguments; never serialize credentials or unknown args.
-    # Retain only well-shaped public plan identifiers and digests.
-    from agentfuse_crawlers.validation_access import PLAN_ID, SHA256
-    pins = {"bulk_run_plan_id": PLAN_ID, "expected_bulk_plan_sha256": SHA256,
-            "expected_deployment_package_sha256": SHA256}
     safe_args = {key: arguments[key] for key in ALLOWED_ARGS
-                 if key in arguments and isinstance(arguments[key], (str, int))
-                 and (key not in pins or (isinstance(arguments[key], str)
-                      and pins[key].fullmatch(arguments[key])))}
+                 if key in arguments and isinstance(arguments[key], (str, int))}
     return {
         "job_id": job_id, "spider": spider, "category": SPIDERS[spider],
         "state": meta["state"], "close_reason": str(meta.get("close_reason") or ""),
@@ -174,7 +163,8 @@ def _collect_items(job_id, key, expected, category, page_fetch):
                 raise ValueError("Missing, duplicated or out-of-order Zyte _key")
             sid = row.get("source_id")
             src = manifest.get(sid) if isinstance(sid, str) else None
-            if not src or src["category"] != category or row.get("category") != category:
+            if (not src or row.get("category") != src["category"]
+                    or (category is not None and src["category"] != category)):
                 raise ValueError("Unknown or mismatched source ID/category in Zyte Items")
             if sid in seen_source:
                 raise ValueError("Duplicate source summary in single Zyte job: " + sid)
@@ -206,8 +196,7 @@ def _collect_items(job_id, key, expected, category, page_fetch):
 def _scope(items, entries):
     common = (
         "manifest_sha256", "selection_ids_sha256", "selection_source_count",
-        "requested_cohort", "run_started_at_utc",
-        "source_registry_sha256", "collection_mode", "spider_name",
+        "requested_cohort", "run_started_at_utc", "spider_name",
     )
     first = json.loads(items[0]) if items else {}
     consistent = True
@@ -237,8 +226,6 @@ def _scope(items, entries):
         "manifest_sha256": first.get("manifest_sha256"),
         "selection_ids_sha256": first.get("selection_ids_sha256"),
         "selection_source_count": expected,
-        "source_registry_sha256": first.get("source_registry_sha256"),
-        "collection_mode": first.get("collection_mode"),
         "source_status_counts": dict(sorted(Counter(x["status"] for x in entries).items())),
     }
 
@@ -367,7 +354,7 @@ def load_archive(path):
         if row["source_id"] in seen:
             raise ValueError("Duplicate source during archive replay")
         if (row.get("status", "unknown") != entry["status"]
-                or row.get("category") != SPIDERS.get(job.get("spider"))):
+                or SPIDERS.get(job.get("spider"), "") not in (None, row.get("category"))):
             raise ValueError("Archived source metadata differs from its index or job")
         seen.add(row["source_id"])
         parsed.append(row)

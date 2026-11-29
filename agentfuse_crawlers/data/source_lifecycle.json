@@ -1,55 +1,160 @@
 {
-  "schema_version": "1.0",
-  "default_state": "needs_validation",
-  "description": "Explicit source lifecycle annotations, NOT verified publisher permissions or approved advisor facts. The unlisted 454 manifest IDs remain needs_validation.",
+  "schema_version": "2.0",
+  "description": "Sources not listed are active. quarantined/excluded/retired sources are never fetched; degraded sources are fetched and flagged.",
   "overrides": {
     "v0_docs": {
       "source_url": "https://v0.app/docs",
       "state": "quarantined",
-      "policy_status": "unresolved",
-      "reason_code": "robots_429_unresolved_2026_10_31",
-      "next_action": "Manually verify publisher robots/terms and document allowed access before proposing a reviewed lifecycle change; never retry to bypass an unresolved restriction.",
-      "approval": null
+      "reason_code": "robots_txt_http_429_2026_10_31",
+      "reference_url": null,
+      "next_action": "Re-enable only after v0.app/robots.txt is reachable for this crawler."
     },
     "v0_pricing": {
       "source_url": "https://v0.app/pricing",
       "state": "quarantined",
-      "policy_status": "unresolved",
-      "reason_code": "robots_429_unresolved_2026_10_31",
-      "next_action": "Manually verify publisher robots/terms and document allowed access before proposing a reviewed lifecycle change; never retry to bypass an unresolved restriction.",
-      "approval": null
+      "reason_code": "robots_txt_http_429_2026_10_31",
+      "reference_url": null,
+      "next_action": "Re-enable only after v0.app/robots.txt is reachable for this crawler."
     },
     "v0_changelog": {
       "source_url": "https://v0.app/changelog",
       "state": "quarantined",
-      "policy_status": "unresolved",
-      "reason_code": "robots_429_unresolved_2026_10_31",
-      "next_action": "Manually verify publisher robots/terms and document allowed access before proposing a reviewed lifecycle change; never retry to bypass an unresolved restriction.",
-      "approval": null
+      "reason_code": "robots_txt_http_429_2026_10_31",
+      "reference_url": null,
+      "next_action": "Re-enable only after v0.app/robots.txt is reachable for this crawler."
+    },
+    "vast_ai_docs": {
+      "source_url": "https://docs.vast.ai/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://vast.ai/terms",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "voyage_ai_docs": {
+      "source_url": "https://docs.voyageai.com/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://www.voyageai.com/tos",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "valyu_docs": {
+      "source_url": "https://docs.valyu.ai/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://platform.valyu.ai/about/terms-of-service",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "letta_pricing": {
+      "source_url": "https://www.letta.com/pricing",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://www.letta.com/terms-of-service/",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "braintrust_docs": {
+      "source_url": "https://www.braintrust.dev/docs",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://www.braintrust.dev/legal/terms-of-service",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "braintrust_changelog": {
+      "source_url": "https://www.braintrust.dev/docs/changelog",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://www.braintrust.dev/legal/terms-of-service",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "canva_developers_pricing": {
+      "source_url": "https://www.canva.com/pricing/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://www.canva.com/policies/terms-of-use/",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "pipedream_docs": {
+      "source_url": "https://pipedream.com/docs/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://pipedream.com/terms",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "parallel_web_apis_docs": {
+      "source_url": "https://docs.parallel.ai/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://parallel.ai/terms-of-service",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "cartesia_docs": {
+      "source_url": "https://docs.cartesia.ai/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://www.cartesia.ai/legal/terms",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "mem0_docs": {
+      "source_url": "https://docs.mem0.ai/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://mem0.ai/terms",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "agentops_docs": {
+      "source_url": "https://docs.agentops.ai/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://app.agentops.ai/tos.pdf",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "featherless_ai_docs": {
+      "source_url": "https://featherless.ai/docs",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://featherless.ai/legal/terms-of-service",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "gladia_docs": {
+      "source_url": "https://docs.gladia.io/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://www.gladia.io/general-terms-of-use-gladia-inc",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "fish_audio_docs": {
+      "source_url": "https://docs.fish.audio/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://fish.audio/enterprise-terms/",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
+    },
+    "bland_ai_docs": {
+      "source_url": "https://docs.bland.ai/",
+      "state": "excluded",
+      "reason_code": "publisher_terms_restrict_automated_access",
+      "reference_url": "https://www.bland.ai/legal/terms",
+      "next_action": "Re-enable only with written permission or changed publisher terms."
     },
     "kiro_docs": {
       "source_url": "https://kiro.dev/docs/",
       "state": "degraded",
-      "policy_status": "not_reviewed",
-      "reason_code": "historical_zero_substantive_html",
-      "next_action": "Recheck the exact first-party page with a permitted validation crawl; keep empty shell evidence unverified.",
-      "approval": null
+      "reason_code": "javascript_shell_little_static_text",
+      "reference_url": null,
+      "next_action": "Find a static-HTML documentation URL."
     },
     "google_cloud_ai_docs": {
       "source_url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning",
       "state": "degraded",
-      "policy_status": "not_reviewed",
       "reason_code": "product_scope_migration_needs_review",
-      "next_action": "Verify intended Vertex AI versus Gemini Enterprise Agent Platform scope with official evidence.",
-      "approval": null
+      "reference_url": null,
+      "next_action": "Confirm Vertex AI versus Gemini Enterprise Agent Platform scope."
     },
     "google_cloud_ai_changelog": {
       "source_url": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/release-notes",
       "state": "degraded",
-      "policy_status": "not_reviewed",
       "reason_code": "product_scope_migration_needs_review",
-      "next_action": "Verify intended Vertex AI versus Gemini Enterprise Agent Platform changelog ownership and scope.",
-      "approval": null
+      "reference_url": null,
+      "next_action": "Confirm Vertex AI versus Gemini Enterprise Agent Platform scope."
     }
   }
 }

@@ -1,135 +1,102 @@
-"""Scrapy 2.18+ async start must schedule only approved manifest URLs."""
+"""Scrapy 2.18+ async start schedules exactly the selected manifest URLs."""
 
 import asyncio
 
 import pytest
 import scrapy
 
-from agentfuse_crawlers.sources import select_sources
+from agentfuse_crawlers.sources import load_priority_source_ids, select_sources
 from agentfuse_crawlers.source_lifecycle import collection_decision
-from agentfuse_crawlers.spiders.official import ChangelogSpider, DocumentationSpider, PricingSpider
+from agentfuse_crawlers.spiders.official import (
+    AllSourcesSpider, ChangelogSpider, DocumentationSpider, PricingSpider,
+)
+
+
+def _collect(spider):
+    async def collect():
+        return [output async for output in spider.start()]
+    return asyncio.run(collect())
 
 
 @pytest.mark.parametrize(('klass', 'category'), [
     (ChangelogSpider, 'changelog'),
     (DocumentationSpider, 'documentation'),
     (PricingSpider, 'pricing'),
+    (AllSourcesSpider, None),
 ])
-@pytest.mark.parametrize('cohort', ['all', 'proven'])
-def test_spider_starts_with_allowlisted_sources(klass, category, cohort):
-    spider = klass(
-        cohort=cohort,
-        confirm_full_inventory="yes" if cohort == "all" else None,
-    )
-
-    async def collect():
-        return [request async for request in spider.start()]
-
-    requests = asyncio.run(collect())
+@pytest.mark.parametrize('cohort', ['all', 'proven', 'priority'])
+def test_spider_requests_every_crawlable_selected_source(klass, category, cohort):
+    spider = klass(cohort=cohort)
+    outputs = _collect(spider)
     expected = select_sources(category, cohort=cohort)
-    assert len(requests) == len(expected)
-    for output, source in zip(requests, expected):
-        permitted, reason = collection_decision(source, "validation")
-        # P21B: technically selectable is NOT permission to fetch multiple
-        # publisher URLs. Both Git-reviewed registries are empty today.
-        assert isinstance(output, dict)
-        assert output["source_id"] == source["id"]
-        assert output["http_status"] is None
-        assert output["approved_for_advisor"] is False
-        assert output["validation_scope"] == "bulk_reviewed_plan_required"
-        if not permitted:
-            assert output["status"] == "source_quarantined"
-            assert output["error"] == reason
+    assert len(outputs) == len(expected)
+    for output, source in zip(outputs, expected):
+        allowed, status = collection_decision(source)
+        if allowed:
+            assert isinstance(output, scrapy.Request)
+            assert output.url == source["url"]
+            assert output.cb_kwargs["source"] == source
+            assert output.meta["dont_redirect"] is True
+            assert not output.meta.get("dont_obey_robotstxt")
         else:
-            assert output["status"] == "source_bulk_validation_not_approved"
-            assert output["error"] == "bulk_run_plan_not_present"
-            assert output["policy_observation"] == (
-                "not_fetched_by_bulk_source_access_gate"
-            )
+            assert isinstance(output, dict)
+            assert output["source_id"] == source["id"]
+            assert output["status"] == status
+            assert output["http_status"] is None
 
 
-def test_limit_one_needs_bulk_review_and_exact_single_requires_url_review():
-    async def collect(spider):
-        return [request async for request in spider.start()]
-    # Using limit is not a safe substitute for selecting ONE exact URL.
-    limited = PricingSpider(source_ids="openai_api_pricing", limit="1")
-    blocked = asyncio.run(collect(limited))
-    assert len(blocked) == 1 and not isinstance(blocked[0], scrapy.Request)
-    assert blocked[0]["status"] == "source_bulk_validation_not_approved"
-    explicit = PricingSpider(source_ids="openai_api_pricing")
-    held = asyncio.run(collect(explicit))
-    assert len(held) == 1 and not isinstance(held[0], scrapy.Request)
-    assert held[0]["source_id"] == "openai_api_pricing"
-    assert held[0]["status"] == "source_single_validation_not_approved"
-    assert held[0]["error"] == "single_source_policy_not_reviewed"
-    assert held[0]["policy_observation"] == (
-        "not_fetched_by_single_source_access_gate"
-    )
+def test_default_scope_is_the_whole_category():
+    spider = ChangelogSpider()
+    assert spider.cohort == "all"
+    assert spider.selected == select_sources("changelog", "all")
+    assert spider.run_context["selection_source_count"] == len(spider.selected)
 
+
+def test_combined_spider_covers_every_category_in_one_job():
+    spider = AllSourcesSpider(cohort="priority")
+    assert {s["id"] for s in spider.selected} == load_priority_source_ids()
+    assert {s["category"] for s in spider.selected} == {"documentation", "pricing", "changelog"}
+
+
+def test_priority_cohort_has_100_crawlable_sources():
+    selected = select_sources(None, "priority")
+    assert len(selected) == 100
+    assert all(collection_decision(s)[0] for s in selected)
+
+
+def test_batches_and_explicit_ids_are_bounded():
+    spider = PricingSpider(cohort="candidate", offset="15", limit="15")
+    assert spider.selected == select_sources("pricing", "candidate", offset=15, limit=15)
+    assert spider.offset == 15
+    single = ChangelogSpider(source_ids="cursor_changelog")
+    assert [s["id"] for s in single.selected] == ["cursor_changelog"]
+    assert [r.url for r in _collect(single)] == ["https://cursor.com/changelog"]
+
+
+def test_unknown_arguments_from_old_schedules_are_ignored():
+    spider = ChangelogSpider(cohort="all", confirm_full_inventory="yes",
+                             collection_mode="validation")
+    assert len(spider.selected) == len(select_sources("changelog", "all"))
+
+
+def test_excluded_source_is_held_without_any_request():
+    outputs = _collect(DocumentationSpider(source_ids="vast_ai_docs"))
+    assert len(outputs) == 1 and isinstance(outputs[0], dict)
+    assert outputs[0]["status"] == "source_excluded_by_publisher_terms"
+    assert outputs[0]["error"] == "publisher_terms_restrict_automated_access"
 
 
 def test_fresh_capture_settings_preserve_robots_txt_redirect_handling():
     from scrapy.utils.project import get_project_settings
     settings = get_project_settings()
     assert settings.getbool("ROBOTSTXT_OBEY")
+    middlewares = settings.getdict("DOWNLOADER_MIDDLEWARES")
+    assert middlewares["agentfuse_crawlers.robots.PoliteRobotsTxtMiddleware"] == 100
+    assert middlewares["scrapy.downloadermiddlewares.robotstxt.RobotsTxtMiddleware"] is None
+    assert settings.getint("CONCURRENT_REQUESTS_PER_DOMAIN") == 1
+    assert settings.getfloat("DOWNLOAD_DELAY") >= 3
+    assert 429 not in settings.getlist("RETRY_HTTP_CODES")
     assert not settings.getbool("HTTPCACHE_ENABLED")
     assert settings.getbool("REDIRECT_ENABLED")
     assert not settings.getbool("METAREFRESH_ENABLED")
     assert settings.get("DEFAULT_REQUEST_HEADERS")["Cache-Control"] == "no-cache"
-
-
-
-@pytest.mark.parametrize(("klass", "category"), [
-    (ChangelogSpider, "changelog"),
-    (DocumentationSpider, "documentation"),
-    (PricingSpider, "pricing"),
-])
-def test_later_candidate_batch_schedules_exact_urls(klass, category):
-    spider = klass(cohort="candidate", offset="15", limit="15")
-
-    async def collect():
-        return [r async for r in spider.start()]
-
-    outputs = asyncio.run(collect())
-    expected = select_sources(category, cohort="candidate", offset=15, limit=15)
-    assert [row["source_id"] for row in outputs] == [
-        source["id"] for source in expected
-    ]
-    assert all(not isinstance(row, scrapy.Request) for row in outputs)
-    assert all(row["status"] == "source_bulk_validation_not_approved"
-               for row in outputs)
-    assert all(row["http_status"] is None for row in outputs)
-    assert spider.offset == 15
-    assert len(outputs) == 15
-
-
-
-@pytest.mark.parametrize(("klass", "category"), [
-    (ChangelogSpider, "changelog"),
-    (DocumentationSpider, "documentation"),
-    (PricingSpider, "pricing"),
-])
-def test_implicit_run_is_only_three_historical_proven_urls(klass, category):
-    spider = klass()
-    assert spider.cohort == "proven"
-    assert len(spider.selected) == 3
-    assert spider.run_context["requested_cohort"] == "proven"
-    assert spider.run_context["run_scope_explicit"] is False
-    assert spider.run_context["selection_source_count"] == 3
-
-
-@pytest.mark.parametrize("klass", [ChangelogSpider, DocumentationSpider, PricingSpider])
-def test_full_inventory_requires_explicit_confirmation(klass):
-    with pytest.raises(ValueError, match="confirm_full_inventory=yes"):
-        klass(cohort="all")
-    with pytest.raises(ValueError, match="confirm_full_inventory=yes"):
-        klass(cohort="all", limit="10")
-    with pytest.raises(ValueError, match="confirm_full_inventory"):
-        klass(cohort="all", confirm_full_inventory="true")
-
-
-def test_explicit_source_ids_remain_bounded_without_full_run_confirmation():
-    spider = ChangelogSpider(cohort="all", source_ids="cursor_changelog")
-    assert [s["id"] for s in spider.selected] == ["cursor_changelog"]
-    assert spider.run_context["requested_cohort"] == "all"
-    assert spider.run_context["run_scope_explicit"] is True

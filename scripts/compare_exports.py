@@ -15,8 +15,10 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agentfuse_crawlers.sources import load_sources, load_proven_source_ids, select_sources
-from agentfuse_crawlers.run_context import manifest_sha256, selection_ids_sha256
+from agentfuse_crawlers.sources import (
+    VALID_COHORTS as COHORTS, load_proven_source_ids, load_sources, select_sources,
+)
+from agentfuse_crawlers.run_context import manifest_sha256
 
 STATUS_FIELDS = [
     'source_id', 'provider', 'category', 'source_cohort', 'status',
@@ -95,74 +97,51 @@ def read_jsonl(paths):
 
 
 def _declared_run_cohort(current):
-    """Use actual requested job cohort, never historical source membership."""
-    declarations = {
-        row.get("requested_cohort") for row in current.values()
-        if "requested_cohort" in row
-    }
-    if not declarations:
-        return None
-    if any("requested_cohort" not in row for row in current.values()):
-        raise ValueError("Mixed versioned and legacy Items; separate jobs")
-    if len(declarations) != 1 or not declarations <= {"all", "proven", "candidate"}:
-        raise ValueError("Mixed or invalid requested_cohort; compare jobs separately")
-    return next(iter(declarations))
+    """The requested job cohort when every Item agrees on one; else None."""
+    declarations = {row.get("requested_cohort") for row in current.values()}
+    if len(declarations) == 1 and declarations <= COHORTS:
+        return next(iter(declarations))
+    return None
 
 
-def _validate_run_provenance(current, manifest, cohort, categories,
-                             source_ids=None, limit=None, offset=0):
-    """Fail closed when an exported job does not match this manifest and CLI scope.
+SPIDER_CATEGORIES = {
+    "official_sources": None,
+    "official_documentation": "documentation",
+    "official_pricing": "pricing",
+    "official_changelogs": "changelog",
+}
 
-    For full multi-spider archives, per-category run IDs may differ. Within a
-    category, every source-summary Item must identify the same specific job.
-    Legacy Items lacking provenance remain readable but are *not* verified.
+
+def _job_scope(current, categories, cohort):
+    """Full selection of an un-batched job, so missing Items are visible.
+
+    Returns None when the Items do not identify a job whose declared
+    selection size matches the manifest's (e.g. limit/offset batches).
     """
-    if not any("manifest_sha256" in row for row in current.values()):
-        return "legacy_unverified"
-    required = (
-        "manifest_sha256", "selection_ids_sha256",
-        "selection_source_count", "requested_cohort",
-        "spider_name", "run_started_at_utc",
-    )
+    if cohort is None:
+        return None
+    jobs = {}
     for row in current.values():
-        if any(row.get(k) in (None, "") for k in required):
-            raise ValueError("Missing run provenance in versioned Items")
-    actual_manifest = manifest_sha256(manifest)
-    for category in categories:
-        items = [x for x in current.values() if x.get("category") == category]
-        if not items:
-            continue
-        # Every Item in one category must have identical job-level scope.
-        job_keys = (
-            "requested_cohort", "selection_ids_sha256",
-            "selection_source_count", "manifest_sha256",
-            "spider_name", "run_started_at_utc", "zyte_job_id",
-            "deployment_revision",
-        )
-        if any(tuple(row.get(k) for k in job_keys) !=
-               tuple(items[0].get(k) for k in job_keys) for row in items[1:]):
-            raise ValueError(f"Mixed Zyte jobs in {category}; compare separately")
-        row = items[0]
-        if row["requested_cohort"] != cohort:
-            raise ValueError("Requested cohort differs from CLI scope")
-        if row["manifest_sha256"] != actual_manifest:
-            raise ValueError("Manifest fingerprint mismatch: use matching manifest revision")
-        selected = select_sources(
-            category, cohort=cohort, source_ids=source_ids, limit=limit, offset=offset,
-        )
-        if (row["selection_ids_sha256"] != selection_ids_sha256(selected)
-                or row["selection_source_count"] != len(selected)):
-            raise ValueError(
-                "Selection fingerprint mismatch; supply exact --cohort, "
-                "--source-ids, --limit and --offset from the Zyte job"
-            )
-        if row["spider_name"] != {
-            "documentation": "official_documentation",
-            "pricing": "official_pricing",
-            "changelog": "official_changelogs",
-        }[category]:
-            raise ValueError("Spider identity does not match category")
-    return "verified_against_current_manifest_and_args"
+        jobs.setdefault(row.get("spider_name"), set()).add(row.get("selection_source_count"))
+    scope = []
+    for spider, counts in jobs.items():
+        if spider not in SPIDER_CATEGORIES or len(counts) != 1:
+            return None
+        selected = select_sources(SPIDER_CATEGORIES[spider], cohort)
+        if len(selected) != next(iter(counts)):
+            return None
+        scope += [s for s in selected if s['category'] in categories]
+    return scope or None
+
+
+def _run_provenance(current, manifest):
+    """Report (never enforce) whether Items come from this manifest revision."""
+    hashes = {row.get("manifest_sha256") for row in current.values()} - {None, ""}
+    if not hashes:
+        return "legacy_unrecorded"
+    if hashes == {manifest_sha256(manifest)}:
+        return "matches_current_manifest"
+    return "different_manifest_revision"
 
 def _healthy(row):
     """Only comparable evidence; a short excerpt is not the full document."""
@@ -586,65 +565,36 @@ def export(current, previous, out_dir, category='auto', cohort='auto', source_id
         raise ValueError('No recognized categories in current exports; pass --category')
     catalog = load_sources()
     known = {s['id']: s for s in catalog}
-    # A Zyte job with cohort=proven emits only three items for a spider.
-    # Never pretend that 26 changelogs failed because 23 were intentionally skipped.
-    if cohort not in {'auto', 'all', 'proven', 'candidate'}:
+    if cohort not in {'auto'} | COHORTS:
         raise ValueError('Invalid cohort')
     declared_cohort = _declared_run_cohort(current)
-    if cohort == 'auto':
-        if declared_cohort is not None:
+    proven = load_proven_source_ids()
+    explicit_scope = cohort != 'auto' or source_ids is not None or limit is not None or offset
+    if not explicit_scope:
+        manifest = _job_scope(current, categories, declared_cohort)
+        if manifest is not None:
             cohort = declared_cohort
         else:
-            # Legacy Items have only historical source-cohort membership.
-            # Auto-inference here is explicitly unverified, never job proof.
-            observed_cohorts = {x.get('source_cohort') for x in current.values()}
-            cohort = (next(iter(observed_cohorts)) if observed_cohorts in
-                      ({'proven'}, {'candidate'}) else 'all')
-    elif declared_cohort is not None and declared_cohort != cohort:
-        raise ValueError("Explicit cohort contradicts Zyte requested_cohort")
-    proven = load_proven_source_ids()
-    if source_ids is not None:
-        if isinstance(source_ids, str):
-            source_ids = {x.strip() for x in source_ids.split(',')}
-        else:
-            source_ids = set(source_ids)
-        if not source_ids or not source_ids <= set(known):
-            raise ValueError('Unknown or empty --source-ids selection')
-    if limit is not None:
-        if isinstance(limit, bool) or not str(limit).isdigit() or not 1 <= int(limit) <= 500:
-            raise ValueError('limit must be between 1 and 500')
-        limit = int(limit)
-    manifest = [
-        s for s in catalog
-        if s['category'] in categories
-        and (cohort == 'all' or (s['id'] in proven) == (cohort == 'proven'))
-        and (source_ids is None or s['id'] in source_ids)
-    ]
-    if isinstance(offset, bool) or not str(offset).isdigit() or not 0 <= int(offset) <= 100000:
-        raise ValueError('offset must be between 0 and 100000')
-    offset = int(offset)
-    if offset or limit is not None:
-        by_category = Counter()
-        limited = []
-        for s in manifest:
-            index = by_category[s['category']]
-            by_category[s['category']] += 1
-            if index < offset:
-                continue
-            if limit is None or index < offset + limit:
-                limited.append(s)
-        manifest = limited
+            # Batched or legacy jobs: their own Items define the scope.
+            cohort = declared_cohort or 'export_contents'
+            manifest = [s for s in catalog if s['id'] in current and s['category'] in categories]
+    else:
+        if cohort == 'auto':
+            cohort = declared_cohort or 'all'
+        combined = any(r.get('spider_name') == 'official_sources' for r in current.values())
+        manifest = []
+        for selection_category in ([None] if combined else sorted(categories)):
+            manifest += [s for s in select_sources(selection_category, cohort, source_ids, limit, offset)
+                         if s['category'] in categories]
     if not manifest:
         raise ValueError('Expected source selection is empty')
     ids = {s['id'] for s in manifest}
-    provenance_validation = _validate_run_provenance(
-        current, catalog, cohort, categories, source_ids, limit, offset,
-    )
-    # V2.1 records carry a fixed source identity. Reject files that attempt
-    # to reattribute an official URL to a different provider/category.
+    provenance_validation = _run_provenance(current, catalog)
+    # Versioned records carry a fixed source identity. Reject files that
+    # attempt to reattribute an official URL to a different provider/category.
     for source_id, row in current.items():
         expected = known.get(source_id)
-        if row.get('schema_version') == '2.1' and expected and (
+        if row.get('schema_version') in ('2.1', '2.2') and expected and (
             row.get('provider') != expected['provider']
             or row.get('category') != expected['category']
             or row.get('source_url') != expected['url']
@@ -708,8 +658,8 @@ def export(current, previous, out_dir, category='auto', cohort='auto', source_id
         'run_provenance_validation': provenance_validation,
         'manifest_sha256': manifest_sha256(catalog),
         'source_ids_explicit': source_ids is not None,
-        'limit_per_category': limit,
-        'offset_per_category': offset,
+        'limit': limit,
+        'offset': offset,
         'sources_expected': len(manifest),
         'sources_captured': statuses['captured'],
         'sources_comparable': sum(bool(_healthy(row)) for row in current.values()),
@@ -747,10 +697,10 @@ def main():
     parser.add_argument('--current', nargs='+', required=True, type=Path)
     parser.add_argument('--previous', nargs='*', default=[], type=Path)
     parser.add_argument('--category', choices=['auto', 'all', 'documentation', 'pricing', 'changelog'], default='auto')
-    parser.add_argument('--cohort', choices=['auto', 'all', 'proven', 'candidate'], default='auto')
+    parser.add_argument('--cohort', choices=['auto', *sorted(COHORTS)], default='auto')
     parser.add_argument('--source-ids', help='Comma-separated manifest IDs for a bounded Zyte job')
-    parser.add_argument('--limit', type=int, help='Same per-spider limit used in Zyte')
-    parser.add_argument('--offset', type=int, default=0, help='Same per-spider offset used in Zyte')
+    parser.add_argument('--limit', type=int, help='Same limit used in the Zyte job')
+    parser.add_argument('--offset', type=int, default=0, help='Same offset used in the Zyte job')
     parser.add_argument('--out-dir', required=True, type=Path)
     args = parser.parse_args()
     summary = export(read_jsonl(args.current), read_jsonl(args.previous), args.out_dir, args.category, args.cohort, args.source_ids, args.limit, args.offset)

@@ -23,29 +23,24 @@ def response(source, code=200, location=None, html="<main>Release notes</main>",
     )
 
 
-def test_only_three_spiders_are_used():
+def test_spider_names_are_stable():
     assert [s.name for s in (DocumentationSpider, PricingSpider, ChangelogSpider)] == [
         "official_documentation", "official_pricing", "official_changelogs"
     ]
 
 
-def test_unreviewed_single_source_is_held_on_every_run():
+def test_every_run_issues_a_fresh_request():
     spider = ChangelogSpider(source_ids="openai_api_changelog")
 
     async def run():
         return [r async for r in spider.start()]
 
     run1, run2 = asyncio.run(run()), asyncio.run(run())
-    assert len(run1) == len(run2) == 1
-    assert all(not isinstance(x[0], Request) for x in (run1, run2))
-    assert run1[0]["source_id"] == run2[0]["source_id"] == "openai_api_changelog"
-    assert run1[0]["status"] == run2[0]["status"] == (
-        "source_single_validation_not_approved"
-    )
-    assert run1[0]["http_status"] is run2[0]["http_status"] is None
+    assert all(len(x) == 1 and isinstance(x[0], Request) for x in (run1, run2))
+    assert all(x[0].dont_filter for x in (run1, run2))
 
 
-def test_cross_host_https_or_http_redirect_is_rejected_without_new_request():
+def test_cross_site_https_or_http_redirect_is_rejected_without_new_request():
     source = load_sources()[0]
     spider = DocumentationSpider(source_ids=source["id"])
     for dest in (
@@ -58,29 +53,49 @@ def test_cross_host_https_or_http_redirect_is_rejected_without_new_request():
         assert result[0]["status"] == "rejected_redirect"
 
 
-def test_legacy_monitor_mode_redirect_path_movement_requires_review():
+def test_same_site_redirect_is_followed_and_recorded():
     source = load_sources()[0]
-    # Test parser-only handling, not permission for a monitoring GET.
-    # Single validation instead holds a different target URL (P23B).
-    spider = DocumentationSpider(source_ids=source["id"], collection_mode="monitor")
+    spider = DocumentationSpider(source_ids=source["id"])
     first = list(spider.parse_page(response(source, 301, "/api/docs-new"), source))
     assert len(first) == 1 and isinstance(first[0], Request)
-    assert first[0].meta["source_redirect_depth"] == 1
+    assert first[0].url == "https://developers.openai.com/api/docs-new"
+    assert first[0].meta["source_redirect_chain"] == [source["url"]]
+    sub = list(spider.parse_page(response(
+        source, 301, "https://www.openai.com/docs", url=first[0].url, meta=first[0].meta,
+    ), source))
+    assert isinstance(sub[0], Request)
     body = "<main><h1>New documentation</h1><p>" + (
         "This guide explains the current Responses API and compatibility. " * 30
     ) + "</p></main>"
     moved = list(spider.parse_page(response(
-        source, 200, html=body, url=first[0].url, meta=first[0].meta
+        source, 200, html=body, url=sub[0].url, meta=sub[0].meta
     ), source))
     assert len(moved) == 1
-    assert moved[0]["status"] == "needs_review"
-    assert moved[0]["error"] == "source_path_redirected"
+    assert moved[0]["source_redirected"] is True
+    assert moved[0]["final_url"] == "https://www.openai.com/docs"
+    assert len(moved[0]["redirect_chain"]) == 2
+    assert "source_path_redirected" in moved[0]["diagnostic_reason_codes"]
 
 
-def test_legacy_monitor_mode_slash_redirect_preserves_capture_semantics():
+def test_redirect_hop_limit_and_loops_stop_the_chain():
     source = load_sources()[0]
-    # Parser-only legacy monitor behavior; not a publisher access approval.
-    spider = DocumentationSpider(source_ids=source["id"], collection_mode="monitor")
+    spider = DocumentationSpider(source_ids=source["id"])
+    chain = [source["url"] + "/a", source["url"] + "/b", source["url"] + "/c"]
+    capped = list(spider.parse_page(response(
+        source, 302, "/next", url=source["url"] + "/d",
+        meta={"source_redirect_chain": chain},
+    ), source))[0]
+    assert capped["status"] == "redirect_needs_review"
+    loop = list(spider.parse_page(response(
+        source, 302, source["url"], url=source["url"] + "/a",
+        meta={"source_redirect_chain": [source["url"]]},
+    ), source))[0]
+    assert loop["error"] == "redirect_limit_or_loop"
+
+
+def test_slash_redirect_preserves_capture_semantics():
+    source = load_sources()[0]
+    spider = DocumentationSpider(source_ids=source["id"])
     first = list(spider.parse_page(response(source, 301, source["url"] + "/"), source))
     assert isinstance(first[0], Request)
     # Same-path redirects remain eligible when the fetched page also

@@ -58,7 +58,9 @@ def test_cache_and_javascript_shell_avoid_false_freshness():
     ev = evidence()
     text = "Details about API releases. " * 35
     assert assess_capture("changelog", ev, text, cached=True)[0] == "needs_review"
-    assert assess_capture("changelog", ev, text, cache_warnings=["reported_cache_age_over_one_day"])[0] == "needs_review"
+    # A CDN Age warning is reported separately; it does not discard content.
+    assert (assess_capture("changelog", ev, text, cache_warnings=["reported_cache_age_over_one_day"])
+            == assess_capture("changelog", ev, text))
     assert assess_capture("changelog", ev, "Enable JavaScript to view this. " * 40)[0] == "needs_review"
     assert assess_capture("changelog", ev, "Verify you are human " * 40)[0] == "blocked"
 

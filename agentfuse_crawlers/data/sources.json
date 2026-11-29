@@ -39,19 +39,19 @@
     "id": "gemini_api_docs",
     "provider": "Google Gemini",
     "category": "documentation",
-    "url": "https://ai.google.dev/gemini-api/docs"
+    "url": "https://aistudio.google.com/docs.md"
   },
   {
     "id": "gemini_api_pricing",
     "provider": "Google Gemini",
     "category": "pricing",
-    "url": "https://ai.google.dev/gemini-api/docs/pricing"
+    "url": "https://aistudio.google.com/docs/pricing.md"
   },
   {
     "id": "gemini_api_changelog",
     "provider": "Google Gemini",
     "category": "changelog",
-    "url": "https://ai.google.dev/gemini-api/docs/changelog"
+    "url": "https://aistudio.google.com/docs/changelog.md"
   },
   {
     "id": "claude_code_docs",
@@ -609,7 +609,7 @@
     "id": "hyperbolic_docs",
     "provider": "Hyperbolic",
     "category": "documentation",
-    "url": "https://docs.hyperbolic.xyz/"
+    "url": "https://www.hyperbolic.ai/docs/overview/overview"
   },
   {
     "id": "hyperbolic_pricing",
@@ -627,13 +627,13 @@
     "id": "lambda_gpu_cloud_docs",
     "provider": "Lambda GPU Cloud",
     "category": "documentation",
-    "url": "https://docs.lambda.ai/"
+    "url": "https://docs.lambda.com/"
   },
   {
     "id": "lambda_gpu_cloud_pricing",
     "provider": "Lambda GPU Cloud",
     "category": "pricing",
-    "url": "https://lambda.ai/pricing"
+    "url": "https://lambda.com/pricing"
   },
   {
     "id": "coreweave_docs",
@@ -2049,7 +2049,7 @@
     "id": "openhands_pricing",
     "provider": "OpenHands",
     "category": "pricing",
-    "url": "https://www.all-hands.dev/pricing"
+    "url": "https://www.openhands.dev/pricing"
   },
   {
     "id": "openhands_changelog",
@@ -2145,7 +2145,7 @@
     "id": "fly_io_pricing",
     "provider": "Fly.io",
     "category": "pricing",
-    "url": "https://fly.io/docs/about/pricing/"
+    "url": "https://docs.fly.io/about/pricing"
   },
   {
     "id": "codesandbox_docs",
@@ -2403,7 +2403,7 @@
     "id": "livekit_pricing",
     "provider": "LiveKit",
     "category": "pricing",
-    "url": "https://livekit.io/pricing"
+    "url": "https://livekit.com/pricing"
   },
   {
     "id": "livekit_changelog",

@@ -14,7 +14,7 @@ SOURCE_URLS = {
     "openai_api_pricing": "https://developers.openai.com/api/docs/pricing",
     "together_ai_pricing": "https://www.together.ai/pricing",
     "fireworks_ai_pricing": "https://docs.fireworks.ai/serverless/pricing",
-    "gemini_api_pricing": "https://ai.google.dev/gemini-api/docs/pricing",
+    "gemini_api_pricing": "https://aistudio.google.com/docs/pricing.md",
     "aws_bedrock_pricing": "https://aws.amazon.com/bedrock/pricing/",
     "cursor_pricing": "https://cursor.com/pricing",
     "supabase_pricing": "https://supabase.com/pricing",

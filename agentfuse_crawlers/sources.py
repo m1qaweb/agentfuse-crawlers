@@ -2,17 +2,24 @@
 
 import json
 import re
+from functools import lru_cache
 from importlib.resources import files
 from urllib.parse import urlsplit
 
 VALID_CATEGORIES = frozenset({'documentation', 'pricing', 'changelog'})
-VALID_COHORTS = frozenset({'all', 'proven', 'candidate'})
+VALID_COHORTS = frozenset({'all', 'proven', 'candidate', 'priority'})
 ID_PATTERN = re.compile(r'^[a-z][a-z0-9_]{2,80}$')
 
 
-def load_sources():
-    manifest = files('agentfuse_crawlers').joinpath('data/sources.json')
-    sources = json.loads(manifest.read_text(encoding='utf-8'))
+def _read_json(name):
+    return json.loads(
+        files('agentfuse_crawlers').joinpath('data', name).read_text(encoding='utf-8')
+    )
+
+
+@lru_cache(maxsize=1)
+def _load_sources():
+    sources = _read_json('sources.json')
     if not isinstance(sources, list) or not sources:
         raise ValueError('Expected a nonempty list of sources')
     ids, urls = set(), set()
@@ -35,45 +42,67 @@ def load_sources():
                 or parsed.query or parsed.fragment
                 or parsed.hostname in {'localhost', '127.0.0.1', '::1'}):
             raise ValueError(f'Unsafe source URL: {entry["url"]}')
-    return sources
+    return tuple(sources)
 
 
-def load_proven_source_ids():
-    """Successful crawl baseline, NOT proof of correctness of underlying claims."""
-    manifest = files('agentfuse_crawlers').joinpath('data/proven_sources.json')
-    ids = json.loads(manifest.read_text(encoding='utf-8'))
-    known = {source['id'] for source in load_sources()}
+def load_sources():
+    return [dict(s) for s in _load_sources()]
+
+
+def _load_id_list(name):
+    ids = _read_json(name)
+    known = {source['id'] for source in _load_sources()}
     if not isinstance(ids, list) or len(set(ids)) != len(ids) or not set(ids) <= known:
-        raise ValueError('Invalid proven source manifest')
+        raise ValueError(f'Invalid source ID list: {name}')
     return frozenset(ids)
 
 
+def load_proven_source_ids():
+    """The original nine sources with early successful crawls."""
+    return _load_id_list('proven_sources.json')
+
+
+def load_priority_source_ids():
+    """Curated cross-category set for the daily crawl."""
+    return _load_id_list('priority_sources.json')
+
+
 def select_sources(category, cohort='all', source_ids=None, limit=None, offset=0):
-    """Stable batches from fixed allowed URLs; never discover arbitrary targets."""
-    if category not in VALID_CATEGORIES:
+    """Stable batches from fixed allowed URLs; never discover arbitrary targets.
+
+    category=None selects every category (used by the combined spider).
+    """
+    if category is not None and category not in VALID_CATEGORIES:
         raise ValueError('Unknown category')
     if cohort not in VALID_COHORTS:
-        raise ValueError('cohort must be all, proven, or candidate')
+        raise ValueError('cohort must be all, priority, proven, or candidate')
     sources = load_sources()
     available = {s['id'] for s in sources}
     if source_ids is not None:
         if isinstance(source_ids, str):
-            source_ids = [s.strip() for s in source_ids.split(',')]
+            source_ids = [s.strip() for s in source_ids.split(',') if s.strip()]
         source_ids = set(source_ids)
         if not source_ids or not source_ids <= available:
             raise ValueError(f'Unknown or empty source selection: {sorted(source_ids - available)}')
-    proven = load_proven_source_ids()
-    filtered = [s for s in sources if s['category'] == category
-                and (cohort == 'all' or (s['id'] in proven) == (cohort == 'proven'))
+    if cohort == 'priority':
+        members = load_priority_source_ids()
+    elif cohort in ('proven', 'candidate'):
+        proven = load_proven_source_ids()
+        members = {s['id'] for s in sources if (s['id'] in proven) == (cohort == 'proven')}
+    else:
+        members = available
+    filtered = [s for s in sources
+                if (category is None or s['category'] == category)
+                and s['id'] in members
                 and (source_ids is None or s['id'] in source_ids)]
-    if isinstance(offset, bool) or not str(offset).isdigit() or not 0 <= int(offset) <= 100000:
-        raise ValueError('offset must be an integer from 0 through 100000')
+    if isinstance(offset, bool) or not str(offset).isdigit():
+        raise ValueError('offset must be a non-negative integer')
     offset = int(offset)
     if limit is not None:
-        if isinstance(limit, bool) or not str(limit).isdigit() or not 1 <= int(limit) <= 500:
-            raise ValueError('limit must be an integer from 1 through 500')
+        if isinstance(limit, bool) or not str(limit).isdigit() or int(limit) < 1:
+            raise ValueError('limit must be a positive integer')
         filtered = filtered[offset:offset + int(limit)]
-    if limit is None:
+    else:
         filtered = filtered[offset:]
     if not filtered:
         raise ValueError('Selection contains no sources; check category/cohort/source_ids')

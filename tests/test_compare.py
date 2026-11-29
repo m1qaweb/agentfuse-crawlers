@@ -44,12 +44,15 @@ def test_export_scope_single_spider_and_missing_health(tmp_path):
     current = {'openai_api_pricing': record('openai_api_pricing', 'abc', category='pricing')}
     summary = export(current, {}, tmp_path, category='auto')
     assert summary['categories'] == ['pricing']
-    assert summary['sources_expected'] >= 3
+    # Legacy Items without job provenance define their own scope.
+    assert summary['sources_expected'] == 1
     assert summary['sources_captured'] == 1
     assert summary['approved_for_advisor'] == 0
     assert (tmp_path / 'review_queue.jsonl').exists()
     assert (tmp_path / 'status.csv').exists()
-    assert json.loads((tmp_path / 'summary.json').read_text())['capture_rate'] < 1
+    explicit = export(current, {}, tmp_path / 'explicit', category='pricing', cohort='proven')
+    assert explicit['sources_expected'] == 3
+    assert explicit['capture_rate'] < 1
 
 
 def test_zyte_json_array_and_jsonl_supported(tmp_path):
@@ -77,7 +80,6 @@ def test_export_auto_scope_understands_daily_proven_cohort(tmp_path):
         item['source_cohort'] = 'proven'
         rows[src['id']] = item
     summary = export(rows, {}, tmp_path, category='changelog')
-    assert summary['cohort_scope'] == 'proven'
     assert summary['sources_expected'] == 3
     assert summary['sources_captured'] == 3
     assert summary['capture_rate'] == 1
@@ -124,13 +126,13 @@ def test_review_export_respects_offset_for_scheduled_job(tmp_path):
     assert summary["sources_expected"] == 10
     assert summary["sources_captured"] == 10
     assert summary["capture_rate"] == 1
-    assert summary["offset_per_category"] == 15
+    assert summary["offset"] == 15
     assert summary["approved_for_advisor"] == 0
 
 
 def test_export_rejects_out_of_range_offset(tmp_path):
     import pytest
-    with pytest.raises(ValueError, match="empty"):
+    with pytest.raises(ValueError, match="no sources"):
         export({}, {}, tmp_path, category="pricing",
                cohort="candidate", offset=10000, limit=10)
 
@@ -184,44 +186,41 @@ def test_requested_job_cohort_prevents_false_proven_only_scope(tmp_path):
     summary = export({row["source_id"]: row}, {}, tmp_path, category="changelog")
     assert summary["cohort_scope"] == "all"
     assert summary["cohort_source"] == "requested_job"
-    assert summary["run_provenance_validation"] == "verified_against_current_manifest_and_args"
+    assert summary["run_provenance_validation"] == "matches_current_manifest"
     assert summary["sources_expected"] == len(select_sources("changelog", "all"))
     assert summary["sources_captured"] == 1
 
 
-def test_changed_manifest_hash_fails_closed(tmp_path):
-    import pytest
+def test_changed_manifest_hash_is_reported_not_fatal(tmp_path):
     row = _versioned_row("openai_api_changelog", cohort="proven")
     row["manifest_sha256"] = "another-deployment"
-    with pytest.raises(ValueError, match="Manifest fingerprint mismatch"):
-        export({row["source_id"]: row}, {}, tmp_path, category="changelog")
+    summary = export({row["source_id"]: row}, {}, tmp_path, category="changelog")
+    assert summary["run_provenance_validation"] == "different_manifest_revision"
 
 
-def test_mixed_same_category_job_metadata_fails_closed(tmp_path):
-    import pytest
-    one = _versioned_row("openai_api_changelog", cohort="proven")
-    two = _versioned_row("anthropic_api_changelog", cohort="proven")
-    two["run_started_at_utc"] = "2026-10-31T11:00:00+00:00"
-    with pytest.raises(ValueError, match="Mixed Zyte jobs"):
-        export({one["source_id"]: one, two["source_id"]: two},
-               {}, tmp_path, category="changelog")
+def test_combined_spider_job_scope_covers_all_categories(tmp_path):
+    from agentfuse_crawlers.sources import select_sources
+    row = _versioned_row("openai_api_changelog", cohort="priority")
+    row.update(spider_name="official_sources",
+               selection_source_count=len(select_sources(None, "priority")))
+    summary = export({row["source_id"]: row}, {}, tmp_path, category="all")
+    assert summary["sources_expected"] == 100
+    assert summary["cohort_scope"] == "priority"
 
 
-def test_selected_source_id_requires_matching_job_scope_args(tmp_path):
-    import pytest
+def test_explicit_source_ids_bound_the_expected_scope(tmp_path):
     row = _versioned_row("openai_api_changelog", cohort="all")
-    with pytest.raises(ValueError, match="Selection fingerprint mismatch"):
-        export({row["source_id"]: row}, {}, tmp_path,
-               category="changelog", cohort="all",
-               source_ids="openai_api_changelog")
+    summary = export({row["source_id"]: row}, {}, tmp_path,
+                     category="changelog", cohort="all",
+                     source_ids="openai_api_changelog")
+    assert summary["sources_expected"] == 1
 
 
-
-def test_valid_v21_source_identity_passes_and_wrong_provider_fails(tmp_path):
+def test_valid_source_identity_passes_and_wrong_provider_fails(tmp_path):
     import pytest
     good = _versioned_row("openai_api_changelog", cohort="proven")
     summary = export({good["source_id"]: good}, {}, tmp_path, category="changelog")
-    assert summary["run_provenance_validation"] == "verified_against_current_manifest_and_args"
+    assert summary["run_provenance_validation"] == "matches_current_manifest"
     bad = dict(good, provider="AnotherCompany")
     with pytest.raises(ValueError, match="mismatched source identity"):
         export({bad["source_id"]: bad}, {}, tmp_path / "bad", category="changelog")

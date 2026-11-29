@@ -80,10 +80,8 @@ def assess_capture(category, evidence, text, *, cache_warnings=(), cached=False)
         return "needs_review", "javascript_only_shell"
     if cached:
         return "needs_review", "scrapy_cache_response_not_fresh"
-    if "reported_cache_age_over_one_day" in cache_warnings:
-        return "needs_review", "server_cached_response_over_one_day"
-    if "server_date_in_future" in cache_warnings:
-        return "needs_review", "invalid_future_server_date"
+    # CDN Age / Date anomalies stay visible in freshness_warnings and the
+    # diagnostic reason codes, but do not discard otherwise usable content.
     # GitHub's releases UI may render "Uh oh!" or "Sorry, something
     # went wrong" beneath a valid page status. Even if OTHER release cards
     # are dated, this feed is incomplete and must not be marked captured.

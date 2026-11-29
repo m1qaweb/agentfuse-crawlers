@@ -28,10 +28,7 @@ FAIL_FETCH = {
     "source_access_limited",
 }
 SKIPPED = {
-    "source_quarantined", "source_retired",
-    "source_not_validated_for_monitor",
-    "source_bulk_validation_not_approved",
-    "source_single_validation_not_approved",
+    "source_quarantined", "source_retired", "source_excluded_by_publisher_terms",
 }
 
 
@@ -87,12 +84,11 @@ def derive_diagnostics(record):
         else:
             add("primary_error_requires_review")
 
-    policy_state = record.get("source_policy_status")
     lifecycle = record.get("source_lifecycle_state")
     if status in SKIPPED:
         add(status)
-    if lifecycle == "quarantined":
-        add("source_quarantined")
+    if lifecycle == "degraded":
+        add("source_degraded")
     if status in {"robots_or_policy_denied", "source_access_limited"}:
         add("publisher_access_denied_or_limited")
 
@@ -201,11 +197,7 @@ def derive_diagnostics(record):
         if not record.get("release_window_complete"):
             add("release_window_incomplete")
 
-    if status == "source_bulk_validation_not_approved":
-        fetch = "not_attempted_by_bulk_access_policy"
-    elif status == "source_single_validation_not_approved":
-        fetch = "not_attempted_by_single_source_access_policy"
-    elif status in SKIPPED:
+    if status in SKIPPED:
         fetch = "not_attempted_by_lifecycle"
     elif status in FAIL_FETCH:
         fetch = "failed_or_denied"
@@ -214,20 +206,14 @@ def derive_diagnostics(record):
     else:
         fetch = "unknown"
 
-    if lifecycle == "quarantined" or policy_state == "unresolved":
-        policy = "quarantined_or_unresolved"
-    elif status == "source_bulk_validation_not_approved":
-        policy = "bulk_validation_unapproved"
-    elif status == "source_single_validation_not_approved":
-        policy = "single_validation_unapproved"
+    if status in SKIPPED:
+        policy = "excluded_by_source_lifecycle"
     elif status in {"robots_or_policy_denied", "source_access_limited"}:
         policy = "denied_or_limited"
-    elif policy_state == "allowed_reviewed":
-        policy = "reviewed_allowed"
-    elif policy_state == "prohibited_reviewed":
-        policy = "reviewed_prohibited"
+    elif fetch == "http_response_observed":
+        policy = "robots_allowed"
     else:
-        policy = "not_reviewed"
+        policy = "not_observed"
 
     if (status in {"rejected_redirect", "redirect_needs_review"}
             or _path_redirected(record) or _canonical_path_differs(record)

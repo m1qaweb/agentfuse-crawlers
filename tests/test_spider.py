@@ -4,6 +4,7 @@ from scrapy.http import HtmlResponse
 from twisted.python.failure import Failure
 from scrapy.exceptions import IgnoreRequest
 
+from agentfuse_crawlers.robots import DENIED_REASON_META
 from agentfuse_crawlers.spiders.official import PricingSpider
 
 SOURCE = {'id': 'openai_api_pricing', 'provider': 'OpenAI',
@@ -25,8 +26,8 @@ def test_200_page_needs_real_content():
     assert real['status'] == 'needs_review'
     assert real['error'] == 'pricing_no_structured_rate_evidence'
     assert real['review_status'] == 'unverified'
-    assert real['schema_version'] == '2.1'
-    assert real['requested_cohort'] == 'proven'
+    assert real['schema_version'] == '2.2'
+    assert real['requested_cohort'] == 'all'
     assert real['selection_source_count'] == 1  # explicit source_id selection
     assert real['manifest_sha256']
     assert real['selection_ids_sha256']
@@ -48,6 +49,16 @@ def test_access_denied_and_crossdomain_are_not_captured():
 def test_robots_denial_is_recorded_as_failure():
     spider = PricingSpider(source_ids='openai_api_pricing')
     failure = Failure(IgnoreRequest('not allowed by robots'))
-    failure.request = scrapy.Request(SOURCE['url'], cb_kwargs={'source': SOURCE})
+    failure.request = scrapy.Request(SOURCE['url'], cb_kwargs={'source': SOURCE},
+                                     meta={DENIED_REASON_META: 'robots_txt_disallowed'})
     output = list(spider.record_failure(failure))[0]
     assert output['status'] == 'robots_or_policy_denied'
+    assert output['error'] == 'robots_txt_disallowed'
+
+
+def test_transport_failure_is_a_fetch_error_not_a_robots_denial():
+    spider = PricingSpider(source_ids='openai_api_pricing')
+    failure = Failure(IgnoreRequest('connection dropped'))
+    failure.request = scrapy.Request(SOURCE['url'], cb_kwargs={'source': SOURCE})
+    output = list(spider.record_failure(failure))[0]
+    assert output['status'] == 'fetch_error'
