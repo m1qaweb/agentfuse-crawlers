@@ -54,6 +54,15 @@ crawl-delay and AutoThrottle can make it longer on Zyte).
 `source_quarantined`, `source_excluded_by_publisher_terms`. Job stats
 `agentfuse/coverage/*` count expected, reported, captured and missing sources.
 
+Every Item also answers three separate questions. They are mechanical checks,
+never approval (`approved_for_advisor` stays `false`):
+
+| Field | Meaning |
+|---|---|
+| `fetch_ok` | A 2xx page was read |
+| `content_complete` | Its current content was kept whole (old changelog history may be cut) |
+| `facts_publishable`, `publishable_fact_count` | Clean facts ready for human review: unambiguous prices, or dated, titled, uniquely identified releases |
+
 ## Local use
 
 ```bash
@@ -74,7 +83,10 @@ python -m scripts.compare_exports --current output/today.json \
 Every page that returned text is compared, including `needs_review` and
 `partial_capture` pages; each change carries `comparison_confidence`
 (`full` when both snapshots are complete, otherwise `partial`). Removals are
-only reported between complete snapshots. The scope is reconstructed from each
+only reported between complete snapshots. A parser upgrade resets only the typed
+price, release and scope comparison (`typed_comparison` =
+`baseline_reset_parser_changed`); page text is still compared, and changed
+price text is queued as `displayed_price_changed`. The scope is reconstructed from each
 Item's `run_context`. Outputs are
 `status.csv`, `changes.csv`, `section_changes.csv`, `review_queue.jsonl`,
 `snapshots.jsonl` and `summary.json`. A first run is a baseline, not a list of

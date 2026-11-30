@@ -18,17 +18,19 @@ from pathlib import Path
 from agentfuse_crawlers.sources import (
     VALID_COHORTS as COHORTS, load_proven_source_ids, load_sources, select_sources,
 )
+from agentfuse_crawlers.rate_units import PRICE_MARKER
 from agentfuse_crawlers.run_context import manifest_sha256
 
 STATUS_FIELDS = [
     'source_id', 'provider', 'category', 'source_cohort', 'status',
+    'fetch_ok', 'content_complete', 'facts_publishable', 'publishable_fact_count',
     'http_status', 'fetched_at_utc', 'source_url', 'final_url',
     'word_count', 'content_sha256', 'text_truncated',
     'sections_truncated', 'tables_truncated', 'review_status', 'error',
 ]
 CHANGE_FIELDS = [
     'source_id', 'provider', 'category', 'change_type', 'comparison_confidence',
-    'previous_hash', 'current_hash', 'fetched_at_utc', 'source_url', 'review_status',
+    'typed_comparison', 'previous_hash', 'current_hash', 'fetched_at_utc', 'source_url', 'review_status',
 ]
 SECTION_FIELDS = [
     'source_id', 'provider', 'category', 'change_type', 'comparison_confidence', 'section_id',
@@ -190,11 +192,31 @@ def _confidence(curr, old):
     return "full" if _healthy(curr) and _healthy(old) else "partial"
 
 
-def _compatible_source(row, old):
-    """Match official identity, product scope and extractor revisions.
+# Items written before this field existed used the same text extraction.
+FIRST_TEXT_REVISION = 'visible_text_v1'
 
-    Backward-readable legacy exports may lack these fields, but revisions
-    to source URL, manifest or typed parser must reset the evidence baseline.
+
+def _same_page(row, old):
+    """Same official page, read with the same text extraction.
+
+    Enough to compare page text, whatever happened to the typed parsers.
+    """
+    if not old:
+        return False
+    identity = ("source_id", "provider", "category", "source_url",
+                "schema_version", "source_format", "markdown_source_url")
+    return bool(
+        all(row.get(k) == old.get(k) for k in identity)
+        and row.get("text_extraction_revision", FIRST_TEXT_REVISION)
+            == old.get("text_extraction_revision", FIRST_TEXT_REVISION)
+    )
+
+
+def _compatible_source(row, old):
+    """Same page and same typed parsers: prices, events and scope compare.
+
+    A changed typed parser resets only the typed baseline, so it can never
+    look like a vendor change; page text is compared separately.
     """
     if not old:
         return False
@@ -222,9 +244,8 @@ def compare(current, previous):
             kind = 'not_captured'
         elif not _usable(old):
             kind = 'new_baseline'
-        elif not _compatible_source(item, old):
-            # Parser, product, source-registry or URL revision requires a
-            # fresh baseline, not a new vendor event or pricing claim.
+        elif not _same_page(item, old):
+            # A moved URL or different text extraction needs a fresh baseline.
             kind = 'new_baseline'
         elif old_hash != new_hash:
             kind = 'page_text_changed'
@@ -237,6 +258,11 @@ def compare(current, previous):
             'change_type': kind,
             'comparison_confidence': (
                 _confidence(item, old) if kind in ('page_text_changed', 'unchanged') else ''
+            ),
+            'typed_comparison': (
+                '' if kind not in ('page_text_changed', 'unchanged')
+                else 'compared' if _compatible_source(item, old)
+                else 'baseline_reset_parser_changed'
             ),
             'previous_hash': old_hash,
             'current_hash': new_hash,
@@ -438,6 +464,7 @@ def _pricing_rate_diffs(current, previous):
                 "currency": observation.get("currency"),
                 "region": observation.get("region"),
                 "tier_or_plan": observation.get("tier_or_plan"),
+                "service_mode": observation.get("service_mode"),
                 "previous_amount_decimal": (
                     earlier.get("normalized_amount_decimal") if earlier else None
                 ),
@@ -460,6 +487,84 @@ def _pricing_rate_diffs(current, previous):
                 ),
             })
     return candidates
+
+
+def _price_lines(text):
+    """Visible lines that show an amount, each with the label line above it."""
+    found = Counter()
+    label = ''
+    for raw in text.split('\n'):
+        line = ' '.join(raw.split())
+        if not line:
+            continue
+        if PRICE_MARKER.search(line):
+            found[(label[-80:], line[:160])] += 1
+        else:
+            label = line
+    return found
+
+
+def _displayed_price_diffs(current, previous):
+    """Price text that changed on the page, independent of any typed parser.
+
+    Catches changes the rate parser cannot type yet, or whose baseline was
+    reset by a parser revision. Reordered rows do not count as changes.
+    """
+    changes = []
+    for source_id, curr in sorted(current.items()):
+        old = previous.get(source_id)
+        if (curr.get('category') != 'pricing' or not _usable(curr) or not _usable(old)
+                or not _same_page(curr, old)
+                or curr.get('content_sha256') == old.get('content_sha256')):
+            continue
+        texts = [curr.get('text') or '', old.get('text') or '']
+        clipped = any(x.get('text_truncated') for x in (curr, old))
+        new_lines, old_lines = map(_price_lines, texts)
+        # Near the cut, a line may only have shifted in or out of the text.
+        heads = [t[:int(len(t) * 0.85)].rsplit('\n', 1)[0] if clipped else t for t in texts]
+        added = _price_lines(heads[0]) - old_lines
+        removed = _price_lines(heads[1]) - new_lines
+        if not added and not removed:
+            continue
+
+        def show(lines):
+            return [{'label': label, 'line': line} for label, line in list(lines)[:40]]
+        changes.append({
+            'source_id': source_id,
+            'provider': curr.get('provider', ''),
+            'category': 'pricing',
+            'change_type': 'displayed_price_changed',
+            'comparison_confidence': 'partial' if clipped else _confidence(curr, old),
+            'section_id': '',
+            'heading': curr.get('title', ''),
+            'date_candidate': '',
+            'section_url': curr.get('source_url', ''),
+            'importance_hint': 'review_first',
+            'review_status': 'pending_human_verification',
+            'approved_for_advisor': False,
+            'price_lines_added': show(added),
+            'price_lines_removed': show(removed),
+            'evidence_excerpt': ' | '.join(line for _, line in list(added)[:6])[:450],
+            'interpretation_warning': (
+                'Displayed price text differs between two crawls. It may be a '
+                'promotion, a billing toggle or a regional page, not a new rate.'
+            ),
+        })
+    return changes
+
+
+def _typed_diff_covers(record, prior):
+    """Typed comparison ran on real evidence, so its silence means no change."""
+    if not _compatible_source(record, prior):
+        return False
+    if record.get('category') == 'changelog':
+        return bool(
+            record.get('release_events_schema') in {'1.0', '1.1'}
+            and record.get('release_events') and prior.get('release_events')
+            and not record.get('release_github_ui_error_placeholder_count')
+            and not prior.get('release_github_ui_error_placeholder_count')
+        )
+    return False
 
 
 def _section_diffs(current, previous):
@@ -536,27 +641,18 @@ def review_queue(current, previous, changes):
     release_changes = _release_diffs(current, previous)
     pricing_changes = _pricing_rate_diffs(current, previous)
     section_changes = _section_diffs(current, previous)
-    queue = list(release_changes) + list(pricing_changes) + list(section_changes)
+    displayed_prices = _displayed_price_diffs(current, previous)
+    queue = (list(release_changes) + list(pricing_changes) + displayed_prices
+             + list(section_changes))
     detailed_sources = {x['source_id'] for x in queue}
-    modern_changelog_sources = {
-        sid for sid, item in current.items()
-        if item.get('category') == 'changelog'
-        and item.get('release_events_schema') in {'1.0', '1.1'}
-    }
     # Only generate page-level tasks if no section-level diff is available.
     for item in changes:
         if (item['change_type'] != 'page_text_changed'
-                or item['source_id'] in detailed_sources
-                or item['source_id'] in modern_changelog_sources):
+                or item['source_id'] in detailed_sources):
             continue
         record = current[item['source_id']]
         prior = previous.get(item['source_id'])
-        if record.get('category') == 'pricing' and (
-            record.get('pricing_evidence_schema') !=
-            (prior or {}).get('pricing_evidence_schema')
-        ):
-            # Parser-schema migration is a new evidence baseline, not a
-            # vendor rate change or a general "price changed" announcement.
+        if _typed_diff_covers(record, prior):
             continue
         # Typed pricing can change text without a comparable numeric price
         # change. This must be reviewed as a page edit, not a rate alert.
@@ -569,7 +665,7 @@ def review_queue(current, previous, changes):
             'heading': record.get('title', ''),
             'date_candidate': '',
             'section_url': record.get('source_url', ''),
-            'importance_hint': 'review_first' if record.get('category') == 'pricing' else 'normal',
+            'importance_hint': 'normal',
             'review_status': 'pending_human_verification',
             'evidence_excerpt': (record.get('text') or '')[:450],
             'approved_for_advisor': False,
@@ -677,6 +773,7 @@ def export(current, previous, out_dir, category='auto', cohort='auto', source_id
         for entry in queue:
             if entry.get('change_type') in {
                 'rate_first_observed_candidate', 'rate_value_changed_candidate',
+                'displayed_price_changed',
             }:
                 f.write(json.dumps(entry, ensure_ascii=False) + '\n')
     statuses = Counter(x.get('status', 'unknown') for x in current.values())
@@ -696,6 +793,10 @@ def export(current, previous, out_dir, category='auto', cohort='auto', source_id
         'legacy_truncated_captures': sum(row.get('status') == 'captured' and bool(row.get('text_truncated')) for row in current.values()),
         'capture_rate': round(statuses['captured'] / len(manifest), 4) if manifest else 0,
         'statuses': dict(sorted(statuses.items())),
+        'outcomes': {
+            key: sum(bool(row.get(key)) for row in current.values())
+            for key in ('fetch_ok', 'content_complete', 'facts_publishable')
+        },
         'change_counts': dict(sorted(Counter(c['change_type'] for c in changes).items())),
         'review_candidates': len(queue),
         'approved_for_advisor': 0,

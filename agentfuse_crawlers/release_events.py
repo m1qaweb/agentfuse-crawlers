@@ -10,11 +10,12 @@ The module is intentionally a deterministic extractor, not a new spider.
 
 import hashlib
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote, urljoin, urlsplit
 
 from lxml import etree
 
+from agentfuse_crawlers.pricing_visibility import in_explicitly_nonvisible_context
 from agentfuse_crawlers.recent_window import WindowAccumulator
 from agentfuse_crawlers.release_heading_layouts import (
     ANTIGRAVITY_SCOPE, GROQ_ACTION_SCOPE, antigravity_h3_version,
@@ -85,6 +86,18 @@ PUBLISHED_DATELINE = re.compile(
     r"publication\s+date|release\s+date)\s*[:—-]?\s*(.+)$",
     re.I,
 )
+# Page furniture between a date and its release title. It is never a release
+# and must not use up the date that belongs to the next real title.
+CHROME_TITLE = re.compile(
+    r"(?:tags|subscribe|newsletter|share(?: this)?|on this page|table of contents|"
+    r"categories|filters?|rss(?: feed)?|get (?:email )?updates|"
+    r"(?:subscribe|sign up) (?:to|for) (?:our|the) (?:changelog|newsletter|blog|updates)\b.*|"
+    r"stay (?:up to date|updated|in the loop)\b.*|was this (?:page )?helpful.*)", re.I)
+# A date inside a sentence ("shut down on <strong>September 14, 2026</strong>")
+# is about the release, not its publication day.
+MAX_DATELINE_CONTEXT = 40
+INLINE_DATE_TAGS = {"span", "small", "strong", "b"}
+PROSE_TAGS = {"p", "li", "td", "dd", "blockquote"}
 HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5"}
 BODY_TAGS = {"p", "li", "pre", "blockquote"}
 
@@ -312,6 +325,38 @@ def _date_is_edit_metadata(node):
     return False
 
 
+def _date_is_inside_prose(node, value):
+    """An inline date that is only part of a longer sentence."""
+    if _tag(node) not in INLINE_DATE_TAGS:
+        return False
+    for owner in node.iterancestors():
+        tag = _tag(owner)
+        if tag in PROSE_TAGS:
+            return len(_normalize(owner.text_content())) - len(value) > MAX_DATELINE_CONTEXT
+        if tag not in INLINE_DATE_TAGS | {"a", "em", "i", "code"}:
+            # Prose directly inside a <div>, around the inline date.
+            around = _normalize(" ".join([owner.text or ""] + [c.tail or "" for c in owner]))
+            return len(around) > MAX_DATELINE_CONTEXT
+    return False
+
+
+def _github_release_signals(main):
+    """Release titles, dates and author notes; not GitHub's own page furniture.
+
+    Every listing carries hidden error templates and collapsed signature
+    panels, and author headings sit inside each release's .markdown-body.
+    """
+    for typ, text, node, level in _signals(main):
+        if in_explicitly_nonvisible_context(node):
+            continue
+        in_notes = any("markdown-body" in (a.get("class") or "").split()
+                       for a in node.iterancestors())
+        if in_notes and typ in {"heading", "body"}:
+            yield "body", text, node, 0
+        elif not in_notes and typ in {"heading", "timestamp"}:
+            yield typ, text, node, level
+
+
 def _signals(main):
     """Ordered semantic tokens; only standalone date text is a date marker."""
     for node in main.iter():
@@ -379,6 +424,8 @@ def _signals(main):
                 continue
             if any(_tag(a) in HEADING_TAGS for a in node.iterancestors()):
                 continue
+            if _date_is_inside_prose(node, value):
+                continue
             if any(_marker_shape(_normalize(x.text_content())) for x in node.iterdescendants()
                    if _tag(x) in {"p", "div", "span", "small", "strong", "b", "time"}):
                 continue
@@ -440,6 +487,7 @@ def _make_event(source_id, source_url, title, heading_node, day, kind, date_text
         "source_id": source_id,
         "title": title,
         "version": version,
+        "title_provenance": "heading",
         "published_at": day,
         "published_date_precision": "day" if day else "unknown",
         "published_date_provenance": kind or "none",
@@ -494,13 +542,18 @@ def _finalize_generic_date_identity(event, source_id, source_url):
         event["release_identity_requires_manual_review"] = True
 
 
-def extract_release_events(main, source_url, source_id):
+def extract_release_events(main, source_url, source_id, *, observed_on=None):
     """Build bounded candidates; no inferred publication dates or automatic approval.
 
     Return only candidates, not confirmed changes or current supported products.
     This first iteration does not guarantee complete historical release coverage.
     """
     window = WindowAccumulator(limit=MAX_EVENTS)
+    # One day of slack covers publishers ahead of UTC.
+    latest_possible = (
+        (observed_on or datetime.now(timezone.utc).date()) + timedelta(days=1)
+    ).isoformat()
+    future_dates = 0
     current = None
     month_group = None
     date_context = (None, "", "")
@@ -525,6 +578,7 @@ def extract_release_events(main, source_url, source_id):
 
     def finish():
         nonlocal current, entries_seen, groq_action_reviews, antigravity_version_reviews
+        nonlocal future_dates
         if current is None:
             return
         body = _normalize(" ".join(current.pop("_body")))
@@ -534,11 +588,19 @@ def extract_release_events(main, source_url, source_id):
         # Ordinary page subheadings are not evidence of a release. Preserve
         # undated candidates only for versions or a real month/day marker
         # whose year could not be established.
+        if current["published_at"] and current["published_at"] > latest_possible:
+            # Nothing is published after it was observed: this is a deadline
+            # or an announced date. Keep the entry, not the date.
+            future_dates += 1
+            current["published_at"] = None
+            current["published_date_precision"] = "unknown"
+            current["published_date_provenance"] = "rejected_future_date"
+        rejected_future = current["published_date_provenance"] == "rejected_future_date"
         unresolved_dateline = "unresolved_month_day" in current["published_date_provenance"]
         action_review = current["identity_basis"] == GROQ_ACTION_IDENTITY
         antigravity_version_reviews += int(current.pop("_antigravity_version_review"))
         if not (current["published_at"] or current["version"] or unresolved_dateline
-                or action_review):
+                or action_review or rejected_future):
             current = None
             return
         # The entire bounded event text is hashed even when the display
@@ -556,7 +618,10 @@ def extract_release_events(main, source_url, source_id):
         window.add(current)
         current = None
 
-    for typ, text, node, level in _signals(main):
+    signals = _github_release_signals(main) if github_listing else _signals(main)
+    for typ, text, node, level in signals:
+        if typ == "heading" and CHROME_TITLE.fullmatch(text):
+            continue
         if typ == "heading":
             if github_listing:
                 marker = _github_release_listing_ui_marker(text)
@@ -620,8 +685,11 @@ def extract_release_events(main, source_url, source_id):
                         current["_body_length"] += len(piece)
                 continue
             # H1 normally identifies the entire page; it is not a release
-            # event unless it explicitly contains a version or a dateline.
-            if level == 1 and not VERSION.search(text) and not _date(text)[0]:
+            # event unless it explicitly contains a version or a dateline, or
+            # titles a dated <article> card.
+            if (level == 1 and not VERSION.search(text) and not _date(text)[0]
+                    and not (pending_date and any(
+                        _tag(a) == "article" for a in node.iterancestors()))):
                 continue
             group = _year_month(text)
             if group:
@@ -692,6 +760,8 @@ def extract_release_events(main, source_url, source_id):
             # Other dates inside this bounded group are not publication dates.
             if source_date_group or ignore_dates_until_new_heading:
                 continue
+            if github_listing and current is not None and current["published_at"]:
+                continue  # Asset and commit times inside a dated release card.
             parsed, kind = _date(text, month_group)
             if typ == "timestamp" and not parsed:
                 continue
@@ -731,6 +801,7 @@ def extract_release_events(main, source_url, source_id):
                 # dated entry, but must remain an unverified candidate.
                 title = text[:100]
                 current = _make_event(source_id, source_url, title, node, *date_context)
+                current["title_provenance"] = "body_excerpt"
                 current["_body"].append(text[:MAX_BODY_CHARS])
                 current["_level"] = 5
                 pending_date = False
@@ -768,11 +839,11 @@ def extract_release_events(main, source_url, source_id):
         # Some generic headings use the day in their provisional review-only
         # identity; reusing v3 could fabricate a "first-seen" event on upgrade.
         "release_identity_revision": (
-            "release_owner_date_scope_v7_groq_action"
+            "release_owner_date_scope_v8_groq_action"
             if (source_id, source_url) == GROQ_ACTION_SCOPE
-            else "release_owner_date_scope_v7_antigravity_h3_version"
+            else "release_owner_date_scope_v8_antigravity_h3_version"
             if (source_id, source_url) == ANTIGRAVITY_SCOPE
-            else "release_owner_date_scope_v6"
+            else "release_owner_date_scope_v8"
         ),
         "release_action_identity_review_count": groq_action_reviews,
         "release_unsubstantiated_version_heading_count": antigravity_version_reviews,
@@ -780,6 +851,7 @@ def extract_release_events(main, source_url, source_id):
         "release_event_count": entries_seen,
         "release_github_ui_error_placeholder_count": github_ui_errors,
         "release_github_commit_metadata_skipped_count": github_ui_metadata,
+        "release_future_date_rejected_count": future_dates,
         "release_ui_contamination_requires_review": bool(github_ui_errors),
         "release_recent_event_count": len(events),
         # Historical retention is separate from completeness of the newest

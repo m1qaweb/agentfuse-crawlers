@@ -270,7 +270,8 @@ def test_profile_change_causes_new_baseline_without_approving_new_claim():
     old["documentation_profile_sha256"] = "a" * 64
     assert _source_identity(current) != _source_identity(old)
     assert compare({current["source_id"]: current},
-                   {old["source_id"]: old})[0]["change_type"] == "new_baseline"
+                   {old["source_id"]: old})[0]["typed_comparison"] == (
+        "baseline_reset_parser_changed")
     assert review_queue({current["source_id"]: current},
                         {old["source_id"]: old},
                         compare({current["source_id"]: current},

@@ -6,7 +6,11 @@ All evidence is unverified; this module never grants alert/monitor/advisor use.
 """
 
 import re
+from collections import Counter
+from datetime import date, timedelta
 from urllib.parse import urlsplit
+
+from agentfuse_crawlers.quality import STALE_RELEASE_DAYS
 
 SCHEMA_VERSION = "1.0"
 AXES = (
@@ -21,6 +25,7 @@ AXES = (
 )
 SAFE_REASON = re.compile(r"^[a-z][a-z0-9_]{0,95}$")
 LIMIT_REASONS = 24
+MIN_WORDS = 45
 
 FAIL_FETCH = {
     "fetch_error", "http_error", "robots_or_policy_denied",
@@ -59,6 +64,92 @@ def _path_redirected(record):
         return urlsplit(source_url).path.rstrip("/") != urlsplit(final_url).path.rstrip("/")
     except ValueError:
         return False
+
+
+USABLE_TEXT = {"captured", "partial_capture", "needs_review"}
+TEXT_REASONS = {
+    "access_or_login_challenge", "javascript_only_shell",
+    "documentation_javascript_shell_suspected", "insufficient_substantive_text",
+    "documentation_insufficient_content",
+}
+
+
+def publishable_events(record):
+    """Dated, uniquely identified entries; untitled notes keep their first words."""
+    events = record.get("release_events") or []
+    counts = Counter(e.get("event_id") for e in events)
+    return [
+        e for e in events
+        if e.get("published_at") and e.get("title") and counts[e.get("event_id")] == 1
+        and not e.get("release_identity_requires_manual_review")
+    ]
+
+
+def _feed_is_stale(record):
+    """Newest dated entry over a year old: an archive or navigation was read."""
+    newest = max((e.get("published_at") or ""
+                  for e in record.get("release_events") or []), default="")
+    fetched = str(record.get("fetched_at_utc") or "")[:10]
+    try:
+        cutoff = date.fromisoformat(fetched) - timedelta(days=STALE_RELEASE_DAYS)
+    except ValueError:
+        return False
+    return bool(newest) and newest < cutoff.isoformat()
+
+
+def _content_complete(record, category):
+    if (record.get("word_count") or 0) < MIN_WORDS or record.get("error") in TEXT_REASONS:
+        return False
+    if category == "pricing":
+        return not any(record.get(k) for k in (
+            "pricing_table_scan_truncated", "pricing_table_rows_incomplete",
+            "pricing_observation_limit_reached", "pricing_card_scan_truncated",
+            "pricing_table_omitted_relevant", "pricing_evidence_lost_to_item_budget",
+        ))
+    if category == "changelog":
+        # Old history may be cut; the newest entries may not.
+        return not any(record.get(k) for k in (
+            "release_recent_body_loss_count", "release_event_evidence_lost",
+            "release_github_ui_error_placeholder_count",
+        ))
+    return not any(record.get(k) for k in (
+        "text_truncated", "documentation_item_budget_truncated",
+    )) and record.get("documentation_scope_status") not in {
+        "index_only", "insufficient_content"}
+
+
+def derive_outcome(record):
+    """Three separate answers: was it fetched, is it whole, are there facts.
+
+    "Publishable" means mechanically clean enough to put in front of a
+    reviewer for the site. It is never approval: approved_for_advisor stays
+    False and every Item still needs human review.
+    """
+    category = record.get("category")
+    fetch_ok = bool(
+        record.get("status") in USABLE_TEXT
+        and isinstance(record.get("http_status"), int)
+        and 200 <= record["http_status"] < 300
+    )
+    complete = fetch_ok and _content_complete(record, category)
+    facts = 0
+    if fetch_ok and not record.get("source_product_title_conflict"):
+        if category == "pricing":
+            facts = record.get("pricing_comparable_candidate_count") or 0
+        elif category == "changelog":
+            facts = 0 if _feed_is_stale(record) else len(publishable_events(record))
+        elif complete:
+            facts = int(
+                bool(record.get("title"))
+                and not record.get("documentation_requires_product_review")
+                and record.get("documentation_product_scope_signal") != "marker_not_found"
+            )
+    return {
+        "fetch_ok": fetch_ok,
+        "content_complete": complete,
+        "facts_publishable": facts > 0,
+        "publishable_fact_count": facts,
+    }
 
 
 def derive_diagnostics(record):
@@ -178,6 +269,8 @@ def derive_diagnostics(record):
             add("pricing_rate_dimensions_unresolved")
         if record.get("pricing_rate_identity_collision_count"):
             add("pricing_rate_identity_collision")
+        if record.get("pricing_page_scope_ambiguous"):
+            add("pricing_page_scope_ambiguous")
     elif category == "changelog" and record.get("release_events_schema"):
         if record.get("release_event_identity_collision"):
             add("release_event_identity_collision")
@@ -196,6 +289,8 @@ def derive_diagnostics(record):
             add("latest_release_date_ambiguous")
         if not record.get("release_window_complete"):
             add("release_window_incomplete")
+        if record.get("release_future_date_rejected_count"):
+            add("release_future_date_rejected")
 
     if status in SKIPPED:
         fetch = "not_attempted_by_lifecycle"
@@ -289,6 +384,7 @@ def derive_diagnostics(record):
     if len(reasons) > LIMIT_REASONS:
         reasons = reasons[:LIMIT_REASONS - 1] + ["diagnostic_reason_limit_reached"]
     return {
+        **derive_outcome(record),
         "diagnostic_schema": SCHEMA_VERSION,
         "quality_axes": {
             "fetch_status": fetch,

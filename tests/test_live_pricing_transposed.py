@@ -24,7 +24,7 @@ def test_live_transposed_matrix_preserves_context_and_blocks_comparison():
     data = extract_pricing_evidence(html.fromstring(page()), URL, SOURCE)
     rates = [r for r in data['pricing_observations'] if r.get('billing_time_band_candidate')]
     assert len(rates) == 12 and len({r['observation_id'] for r in rates}) == 12
-    assert data['pricing_parser_revision'] == 'evidence_quote_v10_dollar_usd'
+    assert data['pricing_parser_revision'] == 'evidence_quote_v11_service_mode'
     expected = {(model, dimension, band)
                 for model in ('deepseek-example-a', 'deepseek-example-b')
                 for dimension in ('cached_input', 'input', 'output')

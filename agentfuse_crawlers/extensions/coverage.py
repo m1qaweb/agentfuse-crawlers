@@ -15,6 +15,9 @@ VALID_NAMES = {
 }
 
 
+OUTCOMES = ("fetch_ok", "content_complete", "facts_publishable")
+
+
 def _comparable(item):
     """Conservative page completeness, not approval of any vendor fact."""
     if (item.get("category") == "changelog"
@@ -63,6 +66,8 @@ class SourceCoverageAudit:
         self.status_counts = Counter()
         self.category_captured = Counter()
         self.reason_counts = Counter()
+        self.outcomes = {}
+        self.fact_counts = Counter()
 
     @classmethod
     def from_crawler(cls, crawler):
@@ -86,6 +91,9 @@ class SourceCoverageAudit:
         if status == "captured":
             self.category_captured[item.get("category", "unknown")] += 1
         self.reason_counts.update(item.get("diagnostic_reason_codes") or ())
+        self.outcomes[source_id] = tuple(bool(item.get(k)) for k in OUTCOMES)
+        self.fact_counts[item.get("category", "unknown")] += (
+            item.get("publishable_fact_count") or 0)
         if _comparable(item):
             self.comparable.add(source_id)
 
@@ -118,12 +126,19 @@ class SourceCoverageAudit:
             "unexpected_sources": len(extra),
             "captured_rate": round(captured / len(expected), 4) if expected else 0,
         }
+        outcome_totals = [
+            sum(flags[i] for sid, flags in self.outcomes.items() if sid in expected)
+            for i in range(len(OUTCOMES))
+        ]
+        metrics.update({f"{k}_sources": v for k, v in zip(OUTCOMES, outcome_totals)})
         for key, value in metrics.items():
             stats.set_value("agentfuse/coverage/" + key, value)
         for key, value in self.status_counts.items():
             stats.set_value("agentfuse/coverage/status/" + str(key), value)
         for key, value in self.category_captured.items():
             stats.set_value("agentfuse/coverage/captured_by_category/" + str(key), value)
+        for key, value in self.fact_counts.items():
+            stats.set_value("agentfuse/coverage/publishable_facts/" + str(key), value)
         for code, count in self.reason_counts.items():
             stats.set_value("agentfuse/diagnostics/reason/" + code, count)
         stats.set_value("agentfuse/run/quality_outcome", quality)
@@ -134,8 +149,10 @@ class SourceCoverageAudit:
             spider.logger.warning("Missing %d source Items: %s", len(missing),
                                   ", ".join(sorted(missing)[:15]))
         spider.logger.info(
-            "Coverage: %d/%d reported, captured=%d partial=%d comparable=%d (%s)",
-            len(expected & observed), len(expected), captured, partial, comparable, quality,
+            "Coverage: %d/%d reported, fetch_ok=%d content_complete=%d "
+            "facts_publishable=%d; captured=%d partial=%d comparable=%d (%s)",
+            len(expected & observed), len(expected), *outcome_totals,
+            captured, partial, comparable, quality,
         )
         return missing, captured, partial
 

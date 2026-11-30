@@ -355,6 +355,8 @@ def _card_rate(source_id, source_url, heading, cid, idx, label, raw,
         raw, model_label=heading, column_header=label,
         row_header=heading or "", table_context=scoped,
         table_caption="", footnotes="",
+        # "Price" is this parser's placeholder for a bare amount on a card.
+        header_is_printed=label != "Price",
     )
     if (plan_heading and heading and not obs.get("tier_or_plan")
             and obs.get("price_dimension") == "subscription"):
@@ -383,7 +385,7 @@ def _card_rate(source_id, source_url, heading, cid, idx, label, raw,
         ]))
     dims = (
         "model_or_service", "price_dimension", "billing_unit",
-        "currency", "region", "tier_or_plan",
+        "currency", "region", "tier_or_plan", "service_mode",
     )
     if obs["comparable_candidate"]:
         identity = source_id + "|" + "|".join(str(obs.get(k) or "") for k in dims)

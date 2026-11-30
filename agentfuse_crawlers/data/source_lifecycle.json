@@ -162,6 +162,118 @@
       "reason_code": "product_scope_migration_needs_review",
       "reference_url": null,
       "next_action": "Confirm Vertex AI versus Gemini Enterprise Agent Platform scope."
+    },
+    "make_pricing": {
+      "source_url": "https://www.make.com/en/pricing",
+      "state": "quarantined",
+      "reason_code": "http_403_from_zyte_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; the publisher refuses requests from Zyte."
+    },
+    "meshy_api_pricing": {
+      "source_url": "https://www.meshy.ai/pricing",
+      "state": "quarantined",
+      "reason_code": "http_403_from_zyte_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; the publisher refuses requests from Zyte."
+    },
+    "tripo_ai_pricing": {
+      "source_url": "https://www.tripo3d.ai/pricing",
+      "state": "quarantined",
+      "reason_code": "http_403_from_zyte_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; the publisher refuses requests from Zyte."
+    },
+    "brave_search_api_docs": {
+      "source_url": "https://api.search.brave.com/app/documentation/web-search/get-started",
+      "state": "quarantined",
+      "reason_code": "http_403_from_zyte_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; the publisher refuses requests from Zyte."
+    },
+    "codesandbox_docs": {
+      "source_url": "https://codesandbox.io/docs",
+      "state": "quarantined",
+      "reason_code": "http_403_from_zyte_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; the publisher refuses requests from Zyte."
+    },
+    "codesandbox_pricing": {
+      "source_url": "https://codesandbox.io/pricing",
+      "state": "quarantined",
+      "reason_code": "http_403_from_zyte_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; the publisher refuses requests from Zyte."
+    },
+    "ideogram_api_pricing": {
+      "source_url": "https://ideogram.ai/pricing",
+      "state": "quarantined",
+      "reason_code": "http_403_from_zyte_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; the publisher refuses requests from Zyte."
+    },
+    "leonardo_ai_pricing": {
+      "source_url": "https://leonardo.ai/pricing",
+      "state": "quarantined",
+      "reason_code": "http_403_from_zyte_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; the publisher refuses requests from Zyte."
+    },
+    "ibm_watsonx_ai_pricing": {
+      "source_url": "https://www.ibm.com/products/watsonx-ai/pricing",
+      "state": "quarantined",
+      "reason_code": "almost_no_static_text_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; re-enable if a static or Markdown page is published."
+    },
+    "promptfoo_docs": {
+      "source_url": "https://www.promptfoo.dev/docs/",
+      "state": "quarantined",
+      "reason_code": "almost_no_static_text_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; re-enable if a static or Markdown page is published."
+    },
+    "bubble_pricing": {
+      "source_url": "https://bubble.io/pricing",
+      "state": "quarantined",
+      "reason_code": "almost_no_static_text_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; re-enable if a static or Markdown page is published."
+    },
+    "sambanova_cloud_pricing": {
+      "source_url": "https://cloud.sambanova.ai/plans/pricing",
+      "state": "quarantined",
+      "reason_code": "almost_no_static_text_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; re-enable if a static or Markdown page is published."
+    },
+    "featherless_ai_pricing": {
+      "source_url": "https://featherless.ai/pricing",
+      "state": "quarantined",
+      "reason_code": "almost_no_static_text_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; re-enable if a static or Markdown page is published."
+    },
+    "redis_vector_search_pricing": {
+      "source_url": "https://redis.io/pricing/",
+      "state": "quarantined",
+      "reason_code": "almost_no_static_text_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; re-enable if a static or Markdown page is published."
+    },
+    "recraft_pricing": {
+      "source_url": "https://www.recraft.ai/pricing",
+      "state": "quarantined",
+      "reason_code": "almost_no_static_text_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; re-enable if a static or Markdown page is published."
+    },
+    "jetbrains_ai_pricing": {
+      "source_url": "https://www.jetbrains.com/ai-ides/buy/",
+      "state": "quarantined",
+      "reason_code": "almost_no_static_text_2026_11_30",
+      "reference_url": null,
+      "next_action": "Skipped by owner decision; re-enable if a static or Markdown page is published."
     }
   }
 }

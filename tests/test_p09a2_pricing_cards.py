@@ -46,7 +46,7 @@ def test_explicit_cards_without_tables_generate_two_unapproved_typed_prices():
     assert ev["pricing_observation_count"] == 2
     assert ev["pricing_inventory_complete"] is True
     assert ev["pricing_coverage_status"] == "recognized_pricing_cards_scanned"
-    assert ev["pricing_parser_revision"] == "evidence_quote_v10_dollar_usd"
+    assert ev["pricing_parser_revision"] == "evidence_quote_v11_service_mode"
     obs = ev["pricing_observations"]
     assert {o["price_dimension"] for o in obs} == {"input", "output"}
     assert {o["normalized_amount_decimal"] for o in obs} == {"1.20", "4.10"}
@@ -271,7 +271,9 @@ def test_legacy_archives_get_fresh_baseline_after_card_parser_upgrade():
     prior.pop("pricing_parser_revision")
     assert _source_identity(base) != _source_identity(prior)
     changes = compare({SID: base}, {SID: prior})
-    assert [x["change_type"] for x in changes] == ["new_baseline"]
+    # The page did not change; only the typed price baseline resets.
+    assert [(x["change_type"], x["typed_comparison"]) for x in changes] == [
+        ("unchanged", "baseline_reset_parser_changed")]
     assert review_queue({SID: base}, {SID: prior}, changes) == []
     assert _pricing_delta(base, prior) == []
 

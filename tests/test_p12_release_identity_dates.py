@@ -57,7 +57,7 @@ def test_repeating_generic_titles_two_dates_are_distinct_but_review_only(title):
     assert all(e["identity_basis"] == "date_scoped_generic_heading_review_only"
                and e["release_identity_requires_manual_review"]
                for e in item["release_events"])
-    assert item["release_identity_revision"] == "release_owner_date_scope_v6"
+    assert item["release_identity_revision"] == "release_owner_date_scope_v8"
     assert item["latest_publication_verified"] is False
     assert item["approved_for_advisor"] is False
     reversed_item = crawl("<h2>October, 2026</h2>" + second + first)
@@ -216,7 +216,9 @@ def test_parser_revision_migration_is_baseline_not_alert():
     old["release_identity_revision"] = "release_owned_anchor_v2"
     old["release_events"][0]["event_id"] = SID + ":legacy"
     assert _source_identity(data) != _source_identity(old)
-    assert compare({SID: data}, {SID: old})[0]["change_type"] == "new_baseline"
+    change = compare({SID: data}, {SID: old})[0]
+    assert change["change_type"] == "unchanged"
+    assert change["typed_comparison"] == "baseline_reset_parser_changed"
     assert review_queue({SID: data}, {SID: old},
                         compare({SID: data}, {SID: old})) == []
     assert _release_delta(data, old) == []
@@ -233,11 +235,14 @@ def test_upgrade_from_prior_month_parser_v3_cannot_create_false_release_alert():
     prior = copy.deepcopy(new)
     prior["release_identity_revision"] = "release_owner_date_scope_v3"
     prior["content_sha256"] = "0" * 64
-    assert new["release_identity_revision"] == "release_owner_date_scope_v6"
+    assert new["release_identity_revision"] == "release_owner_date_scope_v8"
     assert new["release_events"][0]["published_at"] == "2026-11-06"
     changes = compare({SID: new}, {SID: prior})
-    assert [x["change_type"] for x in changes] == ["new_baseline"]
-    assert review_queue({SID: new}, {SID: prior}, changes) == []
+    assert [(x["change_type"], x["typed_comparison"]) for x in changes] == [
+        ("page_text_changed", "baseline_reset_parser_changed")]
+    # The text edit is reported for review; no release is claimed.
+    assert [x["change_type"] for x in review_queue({SID: new}, {SID: prior}, changes)] == [
+        "page_changed_unclassified"]
     assert _release_delta(new, prior) == []
 
 
@@ -256,7 +261,7 @@ def test_github_ui_filter_v4_to_v5_is_new_baseline_not_vendor_release():
         "</main></html>",
         source_url, category="changelog", source_id=sid,
     )
-    assert data["release_identity_revision"] == "release_owner_date_scope_v6"
+    assert data["release_identity_revision"] == "release_owner_date_scope_v8"
     assert data["release_github_ui_error_placeholder_count"] == 1
     new = snapshot(data)
     new["source_id"] = sid
@@ -268,10 +273,11 @@ def test_github_ui_filter_v4_to_v5_is_new_baseline_not_vendor_release():
     old = copy.deepcopy(new)
     old["release_identity_revision"] = "release_owner_date_scope_v4"
     old["content_sha256"] = "f" * 64
-    assert compare({sid: new}, {sid: old})[0]["change_type"] == "new_baseline"
-    assert review_queue(
-        {sid: new}, {sid: old}, compare({sid: new}, {sid: old})
-    ) == []
+    changes = compare({sid: new}, {sid: old})
+    assert changes[0]["change_type"] == "page_text_changed"
+    assert changes[0]["typed_comparison"] == "baseline_reset_parser_changed"
+    assert [x["change_type"] for x in review_queue({sid: new}, {sid: old}, changes)] == [
+        "page_changed_unclassified"]
     assert _release_delta(new, old) == []
 
 

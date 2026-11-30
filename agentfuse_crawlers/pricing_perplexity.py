@@ -8,8 +8,8 @@ import re
 PERPLEXITY_SCOPE = (
     "perplexity_pricing", "https://docs.perplexity.ai/docs/getting-started/pricing",
 )
-DEFAULT_PRICING_PARSER_REVISION = "evidence_quote_v10_dollar_usd"
-PERPLEXITY_PRICING_REVISION = "evidence_quote_v10_perplexity_non_tariff"
+DEFAULT_PRICING_PARSER_REVISION = "evidence_quote_v11_service_mode"
+PERPLEXITY_PRICING_REVISION = "evidence_quote_v11_perplexity_non_tariff"
 
 
 def pricing_parser_revision(source_id, source_url):

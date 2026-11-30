@@ -40,7 +40,7 @@ def test_unstated_region_and_tier_default_to_global_standard_rate():
     assert x["normalized_amount_decimal"] == "12.50"
     assert x["comparable_candidate"] is True
     assert page["pricing_comparable_candidate_count"] == 1
-    assert page["pricing_parser_revision"] == "evidence_quote_v10_dollar_usd"
+    assert page["pricing_parser_revision"] == "evidence_quote_v11_service_mode"
     assert page["approved_for_advisor"] is False
 
 

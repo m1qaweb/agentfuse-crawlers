@@ -8,6 +8,7 @@ NOT that dynamic tabs, regional variants or vendor prices are exhaustive.
 import hashlib
 import json
 import re
+from urllib.parse import urlsplit
 
 from agentfuse_crawlers.rate_units import (
     OTHER_DOLLAR, PRICE_MARKER, analyze_cell, clean,
@@ -39,6 +40,13 @@ MAX_RAW_ROWS = 12
 MAX_CONTEXT = 550
 MAX_FOOTNOTES = 700
 MAX_ITEM_BYTES = 720_000
+# These publishers set prices per region, usually behind a region selector, so
+# an unstated region is unknown rather than global.
+REGIONAL_PRICING_HOSTS = frozenset({
+    "aws.amazon.com", "azure.microsoft.com", "cloud.google.com", "www.oracle.com",
+})
+MIN_PAGE_CONFLICTS = 3
+PAGE_CONFLICT_SHARE = 0.25
 
 PRICE_CELL_HEADER = re.compile(
     r"\b(?:price|rate|cost|charge|free tier|paid tier|input|output|"
@@ -189,13 +197,48 @@ def _column_heading(matrix, column, header_rows):
     return " | ".join(chunks)[:500]
 
 
+NOTE_MARK = re.compile(r"[(\[]?(?:[*†‡§]+|\d{1,2}|[a-z])[)\]]?", re.I)
+NOTE_PROSE_WORDS = 5
+
+
+def _footnote(node):
+    """Footnote text, or "" for small print that is only a unit or a button."""
+    text = clean(node.text_content(), 200)
+    if not text or not text.strip("/ "):
+        return ""
+    if NOTE_MARK.fullmatch(text) or re.match(r"[*†‡§]", text):
+        return text
+    # "/ MTok" or "/mo per user" is a billing unit set in small type.
+    if text.startswith("/") or len(text.split()) < NOTE_PROSE_WORDS:
+        return ""
+    return text
+
+
+def _table_footnotes(table):
+    """Notes that may apply to any cell: the footer and reference marks."""
+    notes = [x.text_content() for x in table.xpath("./tfoot")]
+    for node in table.xpath(".//sup|.//small"):
+        text = _footnote(node)
+        if text and (NOTE_MARK.fullmatch(text)
+                     or not node.xpath("ancestor::tr[ancestor::tbody or not(./th)]")):
+            notes.append(text)
+    return clean(" ".join(notes[:20]), MAX_FOOTNOTES)
+
+
+def _row_footnotes(row):
+    """Explanatory small print inside one row qualifies only that row."""
+    return clean(" ".join(
+        text for text in map(_footnote, row.xpath(".//small|.//sup"))
+        if text and not NOTE_MARK.fullmatch(text)
+    ), MAX_FOOTNOTES)
+
+
 def _table_info(table, index, headings):
     caption = table.xpath("./caption[1]")
     caption = clean(caption[0].text_content(), 230) if caption else ""
     label = clean(table.get("aria-label") or table.get("data-title"), 150)
     context = " > ".join(x for x in headings if x)[:MAX_CONTEXT]
-    footer = " ".join(x.text_content() for x in table.xpath("./tfoot|.//small|.//sup")[:20])
-    footnotes = clean(footer, MAX_FOOTNOTES)
+    footnotes = _table_footnotes(table)
     return {
         "table_id": f"table-{index+1}",
         "table_index": index,
@@ -268,6 +311,46 @@ def _page_shows_other_currency(main):
         if not in_explicitly_nonvisible_context(node.getparent())
     )
     return bool(OTHER_CURRENCY.search(text) or OTHER_DOLLAR.search(text))
+
+
+def _demote(obs, reason):
+    obs.update({
+        "normalized_amount_decimal": None,
+        "review_quote_amount_decimal": None,
+        "review_quote_candidate": False,
+        "comparable_candidate": False,
+        "normalization_blockers": list(dict.fromkeys(
+            [*obs["normalization_blockers"], reason])),
+    })
+
+
+def _demote_conflicts(observations):
+    """One identity with several amounts means a hidden scope (region, tab, tier).
+
+    None of those amounts can be trusted. When that is common on a page, its
+    single-amount identities are missing the same scope, so they go too.
+    Exact repeats keep one comparable copy.
+    """
+    groups = {}
+    for obs in observations:
+        if obs.get("comparable_candidate"):
+            groups.setdefault(obs["observation_id"], []).append(obs)
+    conflicts = 0
+    for members in groups.values():
+        if len({x["normalized_amount_decimal"] for x in members}) > 1:
+            conflicts += 1
+            for obs in members:
+                _demote(obs, "conflicting_amounts_for_identity")
+        else:
+            for obs in members[1:]:
+                _demote(obs, "duplicate_of_comparable_rate")
+    ambiguous = (conflicts >= MIN_PAGE_CONFLICTS
+                 and conflicts / len(groups) >= PAGE_CONFLICT_SHARE)
+    if ambiguous:
+        for obs in observations:
+            if obs.get("comparable_candidate"):
+                _demote(obs, "page_price_scope_ambiguous")
+    return conflicts, ambiguous
 
 
 def _revert_assumed_usd(obs):
@@ -375,6 +458,10 @@ def extract_pricing_evidence(main, source_url, source_id, *,
             rows_examined += 1
             first = cells[0]["text"]
             row_label = first
+            footnotes = " ".join(filter(None, (
+                info["footnotes"],
+                _row_footnotes(rows[row_num]) if row_num < len(rows) else "",
+            )))
             model_cell = cells[0].get("model_cell") or {}
             model_status = model_cell.get("status", "unresolved_plain_row_cell")
             model_risk = model_cell.get("requires_review") is True
@@ -437,7 +524,7 @@ def extract_pricing_evidence(main, source_url, source_id, *,
                     raw, model_label=model, row_header=row_label,
                     table_caption=caption,
                     table_context=info["heading_context"],
-                    footnotes=info["footnotes"],
+                    footnotes=footnotes,
                     family_profile=family_profile,
                 )
                 if not explicit_parts:
@@ -446,7 +533,7 @@ def extract_pricing_evidence(main, source_url, source_id, *,
                         row_header=row_label,
                         table_context=info["heading_context"],
                         table_caption=caption,
-                        footnotes=info["footnotes"],
+                        footnotes=footnotes,
                         family_profile=family_profile,
                     )
                 if not explicit_parts and fireworks_legend:
@@ -455,7 +542,7 @@ def extract_pricing_evidence(main, source_url, source_id, *,
                         row_header=row_label,
                         table_context=info["heading_context"],
                         table_caption=caption,
-                        footnotes=info["footnotes"],
+                        footnotes=footnotes,
                         legend=fireworks_legend,
                         family_profile=family_profile,
                     )
@@ -469,7 +556,7 @@ def extract_pricing_evidence(main, source_url, source_id, *,
                         column_header=rate_context["model_header"],
                         row_header=rate_context["rate_label"],
                         table_context=info["heading_context"],
-                        table_caption=caption, footnotes=info["footnotes"],
+                        table_caption=caption, footnotes=footnotes,
                     )
                     candidate.update(
                         billing_unit=rate_context["billing_unit"],
@@ -500,7 +587,7 @@ def extract_pricing_evidence(main, source_url, source_id, *,
                         raw, model_label=model, column_header=header,
                         row_header=row_label,
                         table_context=info["heading_context"],
-                        table_caption=caption, footnotes=info["footnotes"],
+                        table_caption=caption, footnotes=footnotes,
                     )]
                 for part_index, candidate in enumerate(candidates):
                     if model_cell.get("price_scope_qualifier_requires_review"):
@@ -529,7 +616,7 @@ def extract_pricing_evidence(main, source_url, source_id, *,
                     descriptor = "|".join(
                         str(candidate.get(k) or "") for k in (
                             "model_or_service", "price_dimension", "billing_unit",
-                            "currency", "region", "tier_or_plan",
+                            "currency", "region", "tier_or_plan", "service_mode",
                         )
                     )
                     # Explicit subrates share one DOM cell but never share an
@@ -580,7 +667,7 @@ def extract_pricing_evidence(main, source_url, source_id, *,
                     )
                     candidate["table_caption"] = info["caption"]
                     candidate["heading_context"] = info["heading_context"]
-                    candidate["footnotes"] = info["footnotes"]
+                    candidate["footnotes"] = footnotes
                     if rate_context:
                         candidate["row_label"] = rate_context["rate_label"]
                         candidate["column_label"] = rate_context["model_header"]
@@ -639,6 +726,12 @@ def extract_pricing_evidence(main, source_url, source_id, *,
         if x.get("comparable_candidate")
     ]
     rate_id_collision_count = len(ids) - len(set(ids))
+    conflicting_identities, page_scope_ambiguous = _demote_conflicts(observations)
+    if urlsplit(source_url).hostname in REGIONAL_PRICING_HOSTS:
+        for x in observations:
+            if x.get("region_applicability") == "assumed_global":
+                x["region_applicability"] = "unstated_regional_publisher"
+                _demote(x, "region_required_for_regional_publisher")
     inventory_complete = bool(
         table_offset == 0
         and not scan_truncated and relevant_total == len(selected)
@@ -705,6 +798,8 @@ def extract_pricing_evidence(main, source_url, source_id, *,
         "pricing_card_duplicate_rate_count": card_duplicates,
         "pricing_card_rate_identity_conflict": card_conflict,
         "pricing_rate_identity_collision_count": rate_id_collision_count,
+        "pricing_conflicting_identity_count": conflicting_identities,
+        "pricing_page_scope_ambiguous": page_scope_ambiguous,
         "pricing_card_observation_count": sum(
             x.get("evidence_kind") == "structured_card" for x in observations
         ),

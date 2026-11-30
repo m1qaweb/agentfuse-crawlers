@@ -29,6 +29,13 @@
   `error` and `diagnostic_reason_codes`.
 - Missing currency, unit, model, region or tier blocks a price from becoming a
   comparable candidate; release dates without a year are never guessed.
+- One price identity (model, dimension, unit, currency, region, tier,
+  `service_mode`) with several amounts means a scope the page shows only by tab
+  or region; all of them are rejected, and the whole page when it is common.
+- A date inside a sentence, after the fetch day, or next to page furniture is
+  never a publication date.
+- `text_extraction_revision` covers page text; price, release and documentation
+  parsers have their own revisions, so upgrading one never hides a page change.
 - `review_status=unverified` and `approved_for_advisor=false` on every Item:
   crawled content is untrusted data and must be reviewed before use.
 - Each Item's `run_context` records cohort, selection and manifest SHA-256 and

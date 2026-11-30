@@ -79,6 +79,10 @@ def _leading_release_date(text):
                 return day
     return ''
 
+# Bump only when _clean/_collect_text change: content_sha256 of the same page is
+# comparable between jobs exactly when this matches. Typed parsers (prices,
+# release events, documentation scope) have their own revisions.
+TEXT_EXTRACTION_REVISION = 'visible_text_v1'
 MAX_SECTION_TEXT = 6000
 MAX_SECTIONS = 180
 MAX_TABLES = 40
@@ -389,6 +393,7 @@ def extract_evidence(raw_html, source_url, category=None, source_id=None,
         'text': text,
         'word_count': len(text.split()),
         'content_sha256': hashlib.sha256(text.encode('utf-8')).hexdigest(),
+        'text_extraction_revision': TEXT_EXTRACTION_REVISION,
         'canonical_url': canonical_url,
         'description': description,
         'language': root.get('lang', ''),

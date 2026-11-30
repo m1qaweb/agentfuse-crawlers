@@ -41,7 +41,8 @@ FOOTNOTE_MARK = re.compile(r"(?:\*|†|‡|\[\d+\])\s*$")
 UNIT_PATTERNS = [
     ("per_1m_tokens", re.compile(
         r"(?:\bper\b|/)\s*(?:(?:1\s*m(?:illion)?|one million|million)\s*"
-        r"(?:input |output |cached )?tokens?|m\s*tokens?|mtok(?:ens)?)\b", re.I)),
+        r"(?:input |output |cached )?tokens?"
+        r"|m\s*(?:cached )?(?:input |output )?tokens?|mtok(?:ens)?|mt)\b", re.I)),
     ("per_1k_tokens", re.compile(
         r"(?:\bper\b|/)\s*(?:1[, ]?000|1\s*k|thousand)\s*"
         r"(?:input |output )?tokens?\b", re.I)),
@@ -55,18 +56,27 @@ UNIT_PATTERNS = [
     ("per_query", re.compile(r"(?:\bper\b|/)\s*query\b", re.I)),
     ("per_request", re.compile(r"(?:\bper\b|/)\s*request\b", re.I)),
     ("per_image", re.compile(r"(?:\bper\b|/)\s*image\b", re.I)),
+    ("per_invocation", re.compile(
+        r"(?:\bper\b|/)\s*(?:successful )?invocation\b", re.I)),
+    ("per_page", re.compile(r"(?:\bper\b|/)\s*page\b", re.I)),
     ("per_user_month", re.compile(
-        r"(?:\bper\b|/)\s*(?:user|seat)\s*(?:per|/)?\s*month\b", re.I)),
+        r"(?:\bper\b|/)\s*(?:granted )?(?:user|seat)\s*(?:per|/)?\s*(?:month|mo)\b"
+        r"|(?:\bper\b|/)\s*(?:month|mo)\s*(?:per|/)\s*(?:user|seat)\b", re.I)),
+    ("per_gb_month", re.compile(
+        r"(?:\bper\b|/)\s*Gi?B\s*[-/· ]?\s*(?:per\s+)?(?:month|mo)\b", re.I)),
+    ("per_gb", re.compile(r"(?:\bper\b|/)\s*Gi?B\b", re.I)),
     ("per_month", re.compile(
-        r"(?:\bper\b|/)\s*month\b", re.I)),
+        r"(?:\bper\b|/)\s*(?:month|mo)\b|\bmonthly (?:price|cost)\b", re.I)),
     ("per_gpu_hour", re.compile(
-        r"(?:\bper\b|/)\s*(?:GPU|GPU[- ]hour)\s*(?:per|/)?\s*hour\b|/\s*GPU[- ]hour\b", re.I)),
+        r"(?:\bper\b|/)\s*GPU\s*[-/ ]?\s*(?:per\s+)?(?:hour|hr|h)\b", re.I)),
     ("per_ocpu_hour", re.compile(
-        r"(?:\bper\b|/)\s*OCPU\s*(?:per|/)?\s*hour\b", re.I)),
+        r"(?:\bper\b|/)\s*OCPU\s*[-/ ]?\s*(?:per\s+)?(?:hour|hr|h)\b", re.I)),
     ("per_vcpu_hour", re.compile(
-        r"(?:\bper\b|/)\s*vCPU\s*(?:per|/)?\s*hour\b", re.I)),
-    ("per_hour", re.compile(r"(?:\bper\b|/)\s*hour\b", re.I)),
-    ("per_minute", re.compile(r"(?:\bper\b|/)\s*minute\b", re.I)),
+        r"(?:\bper\b|/)\s*vCPU\s*[-/ ]?\s*(?:per\s+)?(?:hour|hr|h)\b", re.I)),
+    ("per_hour", re.compile(
+        r"(?:\bper\b|/)\s*(?:hour|hr|h)\b|\bhourly (?:price|cost|rate)\b", re.I)),
+    ("per_minute", re.compile(r"(?:\bper\b|/)\s*(?:minute|min)\b", re.I)),
+    ("per_second", re.compile(r"(?:\bper\b|/)\s*(?:second|sec)\b", re.I)),
 ]
 DIMENSION_PATTERNS = [
     # Long-lived cache-write prices must not collapse into the cached-input
@@ -86,8 +96,16 @@ DIMENSION_PATTERNS = [
     ("batch_cached_input", re.compile(r"\bbatch\b.*\bcach(?:ed|ing)?\b.*\binput\b", re.I)),
     ("batch_output", re.compile(r"\bbatch\b.*\boutput\b", re.I)),
     ("batch_input", re.compile(r"\bbatch\b.*\binput\b", re.I)),
-    ("cache_write", re.compile(r"\b(?:cache (?:write|creation)|write to cache)\b", re.I)),
-    ("cached_input", re.compile(r"\b(?:cached input|input cach(?:ed|ing)?|context caching)\b", re.I)),
+    # Writes with different retention are different rates, not one.
+    ("cache_write_5m", re.compile(
+        r"\b5\s*[- ]?m(?:in(?:utes?)?)?\b\s*(?:cache\s*)?writes?\b", re.I)),
+    ("cache_write_1h", re.compile(
+        r"\b1\s*[- ]?h(?:ours?|r)?\b\s*(?:cache\s*)?writes?\b", re.I)),
+    ("cache_write", re.compile(
+        r"\b(?:cache (?:writes?|creation)|write to cache)\b", re.I)),
+    ("cached_input", re.compile(
+        r"\b(?:cached input|input cach(?:ed|ing)?|context caching"
+        r"|cache (?:reads?|hits?))\b|(?:^|\|)\s*cached\s*(?:\||$)", re.I)),
     ("input", re.compile(r"\binput\b", re.I)),
     ("output", re.compile(r"\boutput\b", re.I)),
     ("subscription", re.compile(
@@ -97,6 +115,45 @@ DIMENSION_PATTERNS = [
         r"\b(?:unit price|usage price|request price|hourly rate|rate|"
         r"price per (?:1[, ]?000 |1k |query|request))\b", re.I)),
 ]
+# A column that only says "price" takes its meaning from a stated denominator.
+GENERIC_PRICE_HEADER = re.compile(
+    r"(?:list |unit |monthly |hourly )?(?:price|pricing|cost|rate)s?"
+    r"(?: per (?:hour|hr|month|minute|second|image|page|GB|GPU|user|seat)(?:[ /].*)?)?"
+    r"(?:\s*\(?(?:USD|\$)\)?)?|per (?:hour|minute|second)", re.I)
+UNDIRECTED_TOKEN_HEADER = re.compile(
+    r"(?:price|cost|rate) per (?:1[, ]?000|1k|thousand|1\s*m(?:illion)?|million) tokens?",
+    re.I)
+SUBSCRIPTION_UNITS = frozenset({"per_month", "per_user_month"})
+USAGE_UNITS = frozenset({
+    "per_1k_requests", "per_1k_queries", "per_query", "per_request", "per_image",
+    "per_invocation", "per_page", "per_gb", "per_gb_month", "per_gpu_hour",
+    "per_ocpu_hour", "per_vcpu_hour", "per_hour", "per_minute", "per_second",
+})
+# "per index per month" or "per hour per unit" bills two things; reading only
+# the one this parser knows would understate the price.
+SIZE_AND_TIME = re.compile(
+    r"\bGi?B\s*(?:RAM|memory)\b"
+    r"|\bGi?B\s*[-/·×x* ]\s*(?:per\s+)?(?:hours?|hr|seconds?|sec|h|s)\b", re.I)
+DENOMINATOR = re.compile(r"(?:\bper\b|/)\s*[A-Za-z]|[·×]\s*(?:second|hour|month)", re.I)
+COMPOUND_UNITS = frozenset({
+    "per_user_month", "per_gb_month", "per_gpu_hour", "per_ocpu_hour", "per_vcpu_hour",
+})
+# The same model can be sold at several rates on one page. Only printed
+# headings, captions and column labels count; model names ("Kimi Fast") do not.
+SERVICE_MODES = [
+    ("fast", re.compile(r"\bfast mode\b|\bultra[- ]?fast\b", re.I)),
+    ("batch", re.compile(r"\bbatch(?:ed)?\b", re.I)),
+    ("priority", re.compile(r"\bpriority\b", re.I)),
+    ("flex", re.compile(r"\bflex\b", re.I)),
+    ("provisioned", re.compile(
+        r"\bprovisioned\b|\breserved (?:capacity|throughput)\b"
+        r"|\b\d+[- ](?:month|year) commitment\b", re.I)),
+    ("fine_tuning", re.compile(r"\bfine[- ]?tun(?:e|ed|ing)\b", re.I)),
+    ("data_residency", re.compile(
+        r"\bdata residency\b|\bregional (?:processing|endpoints?)\b", re.I)),
+]
+BASE_MODE = re.compile(
+    r"\b(?:standard|on[- ]demand|real[- ]?time|synchronous|serverless)\b", re.I)
 REGION_RE = re.compile(
     r"\b(?:region|location)\s*[:=]\s*"
     r"(global|worldwide|us-east-\d|us-west-\d|eu-[a-z]+-\d|"
@@ -121,6 +178,8 @@ def clean(value, limit=500):
 def detect_unit(*scopes):
     """Reject conflicting billing denominators; prefer specialized hour units."""
     hits = set()
+    if any(SIZE_AND_TIME.search(clean(scope, 1500)) for scope in scopes[:1]):
+        return None  # "GB RAM · second" and "GB-hour" bill time as well as size.
     for scope in scopes:
         hits.update(name for name, pattern in UNIT_PATTERNS
                     if pattern.search(clean(scope, 1500)))
@@ -130,6 +189,8 @@ def detect_unit(*scopes):
     if specialized:
         # "per OCPU per hour" legitimately also matches "per hour".
         hits.discard("per_hour")
+    if "per_gb_month" in hits:
+        hits -= {"per_gb", "per_month"}
     return next(iter(hits)) if len(hits) == 1 else None
 
 
@@ -143,6 +204,7 @@ def detect_dimension(*scopes):
             found = list(dict.fromkeys(found))
             if found[0] in {
                 "cache_write_30m", "cache_write_12h",
+                "cache_write_5m", "cache_write_1h",
                 "ultrafast_input", "ultrafast_output", "fast_input", "fast_output",
                 "long_context_input", "long_context_output", "batch_cached_input",
                 "batch_input", "batch_output", "cache_write", "cached_input",
@@ -152,6 +214,36 @@ def detect_dimension(*scopes):
             if "input" in found and "output" in found:
                 return None
             return found[0]
+    return None
+
+
+def detect_service_mode(*scopes):
+    """(mode or None, ambiguous); scopes are ordered nearest first.
+
+    A heading that names two modes, or a mode and the base rate, covers rows
+    of both, so it resolves neither.
+    """
+    for scope in scopes:
+        for part in reversed(clean(scope, 1200).split(" > ")):
+            found = [name for name, pattern in SERVICE_MODES if pattern.search(part)]
+            if not found:
+                continue
+            if len(found) > 1 or BASE_MODE.search(part):
+                return None, True
+            return found[0], False
+    return None, False
+
+
+def dimension_from_unit(header, unit):
+    """Read a bare "Price" column through its explicitly printed denominator."""
+    label = clean(header, 200).split(" | ")[-1].strip()
+    if UNDIRECTED_TOKEN_HEADER.fullmatch(label):
+        return "tokens"
+    if GENERIC_PRICE_HEADER.fullmatch(label):
+        if unit in SUBSCRIPTION_UNITS:
+            return "subscription"
+        if unit in USAGE_UNITS:
+            return "usage"
     return None
 
 
@@ -208,7 +300,8 @@ def effective_scope(obs):
 
 
 def analyze_cell(raw_cell, *, model_label, column_header, row_header,
-                 table_context, table_caption, footnotes=""):
+                 table_context, table_caption, footnotes="",
+                 header_is_printed=True):
     """Separate observable text from a safely comparable Decimal candidate."""
     raw = clean(raw_cell, 900)
     context = clean(table_context, 1200)
@@ -227,6 +320,9 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
     # This is a stated billing denominator, never inferred from a dollar sign.
     unit = detect_unit(raw, heading, row_name, table_caption, context)
     dimension = detect_dimension(heading, row_name)
+    if dimension is None and header_is_printed:
+        dimension = dimension_from_unit(heading, unit)
+    service_mode, mode_ambiguous = detect_service_mode(heading, table_caption, context)
     scopes = (heading, row_name, table_caption, context)
     region = detect_region(*scopes)
     tier = detect_tier(*scopes)
@@ -274,6 +370,10 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
             reasons.append("conflicting_region")
         if tier_conflict:
             reasons.append("conflicting_tier_or_plan")
+        if len(DENOMINATOR.findall(raw)) > 1 and unit not in COMPOUND_UNITS:
+            reasons.append("compound_billing_unit")
+        if mode_ambiguous:
+            reasons.append("ambiguous_service_mode")
         if not model:
             reasons.append("missing_model_or_service")
         contextual = " ".join((raw, heading, row_name, table_caption, context))
@@ -322,6 +422,7 @@ def analyze_cell(raw_cell, *, model_label, column_header, row_header,
         "model_or_service": model,
         "region": region,
         "tier_or_plan": tier,
+        "service_mode": service_mode,
         "normalized_amount_decimal": normalized,
         "normalization_blockers": reasons,
         "comparable_candidate": bool(normalized is not None and not reasons),

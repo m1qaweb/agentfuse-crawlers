@@ -16,6 +16,13 @@ def test_unresolved_robots_restriction_is_quarantined():
     assert collection_decision(BY_ID["v0_docs"]) == (False, "source_quarantined")
 
 
+def test_pages_that_give_nothing_are_skipped_but_useful_alternates_are_not():
+    for sid in ("make_pricing", "codesandbox_docs", "bubble_pricing", "promptfoo_docs"):
+        assert collection_decision(BY_ID[sid]) == (False, "source_quarantined")
+    # Render publishes its prices as Markdown, so it stays active.
+    assert collection_decision(BY_ID["render_pricing"]) == (True, "active")
+
+
 def test_publisher_terms_restrictions_are_excluded_with_a_reference():
     for sid in ("vast_ai_docs", "voyage_ai_docs", "braintrust_docs", "letta_pricing"):
         allowed, status = collection_decision(BY_ID[sid])
@@ -32,4 +39,4 @@ def test_registry_urls_match_the_manifest():
         assert entry["source_url"] == BY_ID[sid]["url"]
     summary = source_lifecycle_summary()
     assert summary["manifest_source_count"] == len(BY_ID)
-    assert summary["crawlable"] == len(BY_ID) - 20
+    assert summary["crawlable"] == len(BY_ID) - 36

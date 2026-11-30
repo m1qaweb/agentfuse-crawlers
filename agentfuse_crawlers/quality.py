@@ -1,7 +1,7 @@
 """Fail-closed crawl quality checks. A captured page is *not* a verified claim."""
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 PRICE_NUMBER = re.compile(
@@ -25,6 +25,7 @@ JS_SHELL_MARKERS = (
     "javascript is required to view this page",
 )
 HARD_TEXT_LIMIT = 250_000
+STALE_RELEASE_DAYS = 365
 
 
 def http_date_candidate(value):
@@ -67,7 +68,13 @@ def response_freshness(headers, now=None):
     }
 
 
-def assess_capture(category, evidence, text, *, cache_warnings=(), cached=False):
+def newest_release_is_stale(evidence, now=None):
+    newest = evidence.get("latest_release_date_candidate") or ""
+    cutoff = (now or datetime.now(timezone.utc)).date() - timedelta(days=STALE_RELEASE_DAYS)
+    return bool(newest) and newest < cutoff.isoformat()
+
+
+def assess_capture(category, evidence, text, *, cache_warnings=(), cached=False, now=None):
     """Return (capture_status, stable reason code).
 
     Complete enough to compare != true or latest. Fail closed on obvious shells,
@@ -142,6 +149,9 @@ def assess_capture(category, evidence, text, *, cache_warnings=(), cached=False)
             return "needs_review", "release_events_missing_publication_dates"
         if not evidence.get("latest_release_date_candidate"):
             return "needs_review", "latest_release_date_ambiguous"
+        if newest_release_is_stale(evidence, now):
+            # Usually navigation or an archive was parsed instead of the feed.
+            return "needs_review", "latest_release_over_one_year_old"
         if not evidence.get("release_window_complete") and (
             len(text) > HARD_TEXT_LIMIT
             or evidence.get("sections_truncated")
