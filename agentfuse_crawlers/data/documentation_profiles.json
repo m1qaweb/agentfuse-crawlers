@@ -219,7 +219,7 @@
       ]
     },
     "xai_docs": {
-      "source_url": "https://docs.x.ai/overview",
+      "source_url": "https://docs.grok.com/overview",
       "provider": "xAI",
       "product_scope": "xAI API",
       "expected_page_type": "overview",

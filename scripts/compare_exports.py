@@ -504,6 +504,17 @@ def _price_lines(text):
     return found
 
 
+AMOUNT = re.compile(r'[$€£¥]\s*[\d,]+(?:\.\d+)?')
+
+
+def _amounts(lines):
+    found = Counter()
+    for (_, line), count in lines.items():
+        for amount in AMOUNT.findall(line):
+            found[amount.replace(' ', '')] += count
+    return found
+
+
 def _displayed_price_diffs(current, previous):
     """Price text that changed on the page, independent of any typed parser.
 
@@ -524,8 +535,8 @@ def _displayed_price_diffs(current, previous):
         heads = [t[:int(len(t) * 0.85)].rsplit('\n', 1)[0] if clipped else t for t in texts]
         added = _price_lines(heads[0]) - old_lines
         removed = _price_lines(heads[1]) - new_lines
-        if not added and not removed:
-            continue
+        if _amounts(added) == _amounts(removed):
+            continue  # Only wording moved ("Pro" -> "ProPOPULAR"): a page edit.
 
         def show(lines):
             return [{'label': label, 'line': line} for label, line in list(lines)[:40]]

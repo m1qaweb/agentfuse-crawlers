@@ -305,19 +305,19 @@
         {
           "source_id": "xai_docs",
           "category": "documentation",
-          "official_source_url": "https://docs.x.ai/overview",
+          "official_source_url": "https://docs.grok.com/overview",
           "manifest_provider_label": "xAI"
         },
         {
           "source_id": "xai_pricing",
           "category": "pricing",
-          "official_source_url": "https://docs.x.ai/developers/pricing",
+          "official_source_url": "https://docs.grok.com/developers/pricing",
           "manifest_provider_label": "xAI"
         },
         {
           "source_id": "xai_changelog",
           "category": "changelog",
-          "official_source_url": "https://docs.x.ai/developers/release-notes",
+          "official_source_url": "https://docs.grok.com/developers/release-notes",
           "manifest_provider_label": "xAI"
         }
       ]

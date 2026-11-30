@@ -291,19 +291,19 @@
     "id": "xai_docs",
     "provider": "xAI",
     "category": "documentation",
-    "url": "https://docs.x.ai/overview"
+    "url": "https://docs.grok.com/overview"
   },
   {
     "id": "xai_pricing",
     "provider": "xAI",
     "category": "pricing",
-    "url": "https://docs.x.ai/developers/pricing"
+    "url": "https://docs.grok.com/developers/pricing"
   },
   {
     "id": "xai_changelog",
     "provider": "xAI",
     "category": "changelog",
-    "url": "https://docs.x.ai/developers/release-notes"
+    "url": "https://docs.grok.com/developers/release-notes"
   },
   {
     "id": "perplexity_docs",

@@ -93,6 +93,18 @@ Item's `run_context`. Outputs are
 new announcements. `python -m scripts.download_zyte --job-id <id>` archives a
 job's Items (needs `ZYTE_SCRAPY_CLOUD_API_KEY`).
 
+## Review feed for AgentFuse
+
+```bash
+python -m scripts.export_review_feed --current items_5.json --previous items_4.json     --history items_3.json --out output/feed/2026-11-30.json
+```
+
+Writes one versioned JSON file (`agentfuse-review-feed-v1`) with clean changelog
+entries, prices, docs links, changes and problems, each with its official URL and
+check time. It is always `PENDING_REVIEW`. Incomplete jobs are refused. Facts with
+`termsReview` other than `none` must not be published until the owner decides.
+`--cohort all` covers every source; the default is the 100 priority sources.
+
 ## Deployment
 
 Zyte deploys from GitHub `main` (`scrapinghub.yml`, stack
