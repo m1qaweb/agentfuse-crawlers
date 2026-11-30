@@ -42,6 +42,7 @@ BADGE_TITLE = re.compile(
 # Lower-case topic tags that GitHub prints after each title.
 COPILOT_TAGS = re.compile(r"(?: (?:copilot|client apps))+$")
 BODY_TITLE_CUT = 100
+RANDOM_GITHUB_ANCHOR = re.compile(r"^https://github\.com/.*#hd-[0-9a-f]+$")
 VERSION_ONLY = re.compile(r"v?\d+(?:\.\d+)+\S*", re.I)
 MAX_CLEAN_LABEL_WORDS = 6
 
@@ -125,6 +126,8 @@ def _changelog(row, since):
     for event in publishable_events(row):
         if event["published_at"] < since:
             continue
+        if RANDOM_GITHUB_ANCHOR.search(event.get("permalink") or ""):
+            continue  # Read before release ids were stable; re-crawl to include.
         title, excerpt = event["title"], event.get("excerpt") or ""
         if BADGE_TITLE.fullmatch(title):
             if not excerpt:

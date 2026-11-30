@@ -248,7 +248,8 @@ def test_article_h1_is_the_release_title():
 
 
 GITHUB_RELEASE = """
-<section id="release-{v}"><h2 class="sr-only">v{v}</h2>
+<section id="release-{v}"><h2 class="sr-only" id="hd-{render}">v{v}</h2>
+  <a href="/qdrant/qdrant/releases/tag/v{v}">v{v}</a>
   <div>v{v} maintainer released this <relative-time datetime="{d}T10:00:00Z"></relative-time></div>
   <details><summary>signed</summary><div>This commit was created on GitHub.com and signed with
     GitHub's verified signature.</div></details>
@@ -260,14 +261,34 @@ GITHUB_RELEASE = """
 
 def test_hidden_github_templates_do_not_reject_every_release_page():
     data = changelog(
-        GITHUB_RELEASE.format(v="1.20.2", d="2026-11-16")
-        + GITHUB_RELEASE.format(v="1.20.1", d="2026-11-13"),
+        GITHUB_RELEASE.format(v="1.20.2", d="2026-11-16", render="1a")
+        + GITHUB_RELEASE.format(v="1.20.1", d="2026-11-13", render="2b"),
         source_id="qdrant_changelog", url="https://github.com/qdrant/qdrant/releases")
     assert [(e["title"], e["version"], e["published_at"]) for e in data["release_events"]] == [
         ("v1.20.2", "1.20.2", "2026-11-16"), ("v1.20.1", "1.20.1", "2026-11-13")]
     assert data["release_github_ui_error_placeholder_count"] == 0
     assert "better search index" in data["release_events"][0]["excerpt"]
     assert "signed with" not in data["release_events"][0]["excerpt"]
+
+
+def test_github_release_identity_survives_random_heading_ids():
+    """Job 6 reported 180 unchanged releases as new because ids changed per request."""
+    def read(render, url="https://github.com/qdrant/qdrant/releases"):
+        return changelog(GITHUB_RELEASE.format(v="1.20.2", d="2026-11-16", render=render),
+                         source_id="qdrant_changelog", url=url)["release_events"][0]
+    first, second = read("7e673bee"), read("cdc21169")
+    assert first["event_id"] == second["event_id"]
+    assert first["permalink"] == "https://github.com/qdrant/qdrant/releases/tag/v1.20.2"
+
+
+def test_github_release_without_a_tag_link_never_uses_the_random_id():
+    data = changelog(
+        "<section id='release-1'><h2 id='hd-7e673bee'>v1.20.2</h2>"
+        "<relative-time datetime='2026-11-16T10:00:00Z'></relative-time>"
+        "<div class='markdown-body'><p>Improved the search index.</p></div></section>",
+        source_id="qdrant_changelog", url="https://github.com/qdrant/qdrant/releases")
+    assert data["release_events"][0]["permalink"].endswith("/releases")
+    assert "hd-" not in data["release_events"][0]["permalink"]
 
 
 def test_changelog_whose_newest_entry_is_years_old_is_not_captured():

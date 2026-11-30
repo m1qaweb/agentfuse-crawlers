@@ -18,7 +18,7 @@ def extract(sid, url, markup):
 def test_actual_extractor_recognizes_exact_heading(sid, url, level, title, version):
     markup = f'<h{level} id="entry">{title}</h{level}><p>Synthetic release notes.</p>'
     result = extract(sid, url, markup)
-    assert result['release_identity_revision'] == 'release_owner_date_scope_v8'
+    assert result['release_identity_revision'] == 'release_owner_date_scope_v9'
     assert result['release_event_count'] == 1
     event = result['release_events'][0]
     assert (event['title'], event['published_at'], event['version']) == (title, '2026-11-12', version)

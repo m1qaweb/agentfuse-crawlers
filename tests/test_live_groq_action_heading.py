@@ -18,7 +18,7 @@ DEPRECATED = '<h3 id="example-model"><span>Deprecated</span>Example 3.6</h3><p>E
 def test_shared_subject_anchor_distinct_provisional_actions():
     data = extract(ADDED + DEPRECATED)
     events = data['release_events']
-    assert data['release_identity_revision'] == 'release_owner_date_scope_v8_groq_action'
+    assert data['release_identity_revision'] == 'release_owner_date_scope_v9_groq_action'
     assert len(events) == data['release_event_count'] == data['release_action_identity_review_count'] == 2
     assert len({e['event_id'] for e in events}) == 2
     assert {e['permalink'] for e in events} == {URL + '#example-model'}
@@ -66,7 +66,7 @@ def test_undated_action_and_multiple_sdk_versions_preserved_without_release_vers
 def test_action_handling_not_applied_to_other_source_or_nonmatching_url():
     for sid, url in [('other_changelog', URL), (SID, URL + '/other')]:
         data = extract(ADDED + DEPRECATED, sid=sid, url=url)
-        assert data['release_identity_revision'] == 'release_owner_date_scope_v8'
+        assert data['release_identity_revision'] == 'release_owner_date_scope_v9'
         assert data['release_action_identity_review_count'] == 0
         assert data['release_event_identity_collision'] is True
         assert all(e['version'] == '3.6' for e in data['release_events'])

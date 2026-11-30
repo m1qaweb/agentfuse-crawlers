@@ -43,7 +43,7 @@ def test_undated_numeric_notes_do_not_become_colliding_releases():
     assert data["release_events"][0]["version"] == "2.1.0"
     assert data["release_events"][0]["published_at"] == "2026-11-24"
     assert data["release_event_identity_collision"] is False
-    assert data["release_identity_revision"] == "release_owner_date_scope_v8_antigravity_h3_version"
+    assert data["release_identity_revision"] == "release_owner_date_scope_v9_antigravity_h3_version"
     assert data["latest_release_date_candidate"] is None
     assert data["latest_release_date_status"] == "unsubstantiated_version_heading_requires_review"
     assert data["release_window_complete"] is False

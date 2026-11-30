@@ -259,6 +259,28 @@ def _related_references(node, source_url):
     return links
 
 
+GITHUB_HOSTS = frozenset({"github.com", "www.github.com"})
+
+
+def _github_tag_permalink(node, source_url):
+    """The release's tag page.
+
+    GitHub's heading ids ("hd-7e673bee") are random on every request, so they
+    would make every release look new in every crawl.
+    """
+    tag_path = urlsplit(source_url).path.rstrip("/") + "/tag/"
+    for owner in node.iterancestors():
+        if _tag(owner) != "section":
+            continue
+        for link in owner.xpath(".//a[@href]"):
+            target = _first_party_reference(link.get("href", ""), source_url)
+            if target and urlsplit(target).path.startswith(tag_path):
+                return target.split("#", 1)[0]
+        if (owner.get("id") or "").startswith("release-"):
+            break
+    return source_url
+
+
 def _permalink(node, source_url):
     """Only a release-owned anchor or nested announcement URL is identity.
 
@@ -269,6 +291,8 @@ def _permalink(node, source_url):
     """
     source = urlsplit(source_url)
     source_path = source.path.rstrip("/")
+    if source.hostname in GITHUB_HOSTS:
+        return _github_tag_permalink(node, source_url)
     anchor = node.get("id", "")
     if anchor and re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", anchor):
         return source_url.split("#", 1)[0] + "#" + quote(anchor)
@@ -569,7 +593,7 @@ def extract_release_events(main, source_url, source_id, *, observed_on=None):
     # pages with UI error and signature headings promoted as releases.
     # Filter only literal GitHub listing UI markers, never generic text or
     # publishers hosted on other domains.
-    github_listing = urlsplit(source_url).hostname in {"github.com", "www.github.com"}
+    github_listing = urlsplit(source_url).hostname in GITHUB_HOSTS
     github_ui_errors = 0
     github_ui_metadata = 0
     # After a skipped non-release heading, an adjacent HTML <time> may
@@ -839,11 +863,11 @@ def extract_release_events(main, source_url, source_id, *, observed_on=None):
         # Some generic headings use the day in their provisional review-only
         # identity; reusing v3 could fabricate a "first-seen" event on upgrade.
         "release_identity_revision": (
-            "release_owner_date_scope_v8_groq_action"
+            "release_owner_date_scope_v9_groq_action"
             if (source_id, source_url) == GROQ_ACTION_SCOPE
-            else "release_owner_date_scope_v8_antigravity_h3_version"
+            else "release_owner_date_scope_v9_antigravity_h3_version"
             if (source_id, source_url) == ANTIGRAVITY_SCOPE
-            else "release_owner_date_scope_v8"
+            else "release_owner_date_scope_v9"
         ),
         "release_action_identity_review_count": groq_action_reviews,
         "release_unsubstantiated_version_heading_count": antigravity_version_reviews,

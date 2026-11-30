@@ -299,6 +299,10 @@ def _official_undated_version_window(row):
     )
 
 
+def _event_content(event):
+    return event.get('title'), event.get('published_at'), event.get('body_sha256')
+
+
 def _release_diffs(current, previous):
     """Observations, NEVER claims that a release was published today.
 
@@ -332,10 +336,13 @@ def _release_diffs(current, previous):
             ).items() if count > 1
         }
         previous_events = {x['event_id']: x for x in old.get('release_events', [])}
+        previous_content = {_event_content(x) for x in old.get('release_events', [])}
         for event in curr.get('release_events', []):
             if event['event_id'] in colliding or event['event_id'] in clipped:
                 continue
             former = previous_events.get(event['event_id'])
+            if former is None and _event_content(event) in previous_content:
+                continue  # Same entry under a new id: the id moved, not the release.
             if (former is not None
                     and event['body_sha256'] == former.get('body_sha256')
                     and event.get('published_at') == former.get('published_at')

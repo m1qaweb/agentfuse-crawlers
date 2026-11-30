@@ -171,6 +171,25 @@ def test_reworded_plan_label_is_a_page_edit_not_a_price_change():
     assert kinds == {"page_changed_unclassified"}
 
 
+def test_release_under_a_new_id_is_not_a_new_release():
+    def item(*events):
+        return job(5, openai_api_changelog={
+            "release_events": list(events), "content_sha256": str(len(events)),
+            "release_identity_revision": "v9"})
+    old, new = item(event("a")), item(event("b"), event("c", title="Other", body_sha256="f"))
+    queue = review_queue(new, old, compare(new, old))
+    assert [(x["change_type"], x["event_id"]) for x in queue] == [
+        ("release_event_first_seen", "c")]
+
+
+def test_entries_with_random_github_anchors_are_left_out():
+    feed = build_feed(job(openai_api_changelog={"release_events": [
+        event("bad", permalink="https://github.com/qdrant/qdrant/releases#hd-7e673bee"),
+        event("good", permalink="https://github.com/qdrant/qdrant/releases/tag/v1"),
+    ]}))
+    assert [e["id"] for e in feed["changelog"]] == ["good"]
+
+
 def test_same_inputs_give_the_same_feed():
     current = job(openai_api_changelog={"release_events": [event(), event("e2")]})
     shuffled = dict(reversed(list(deepcopy(current).items())))
